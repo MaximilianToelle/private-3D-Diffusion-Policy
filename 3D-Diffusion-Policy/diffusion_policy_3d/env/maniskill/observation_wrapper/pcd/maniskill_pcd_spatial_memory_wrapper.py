@@ -2,7 +2,7 @@
 
 A *scene mapper* is the stateful reconstruction component of a baseline: it consumes one
 preprocessed camera frame at a time and maintains the scene representation the policy
-consumes, under the contract of baseline_scene_integration/base_scene_mapper.py. This wrapper
+consumes, under the contract of scene_representations/base_scene_mapper.py. This wrapper
 receives one instead of constructing it, because the identical mapper also runs offline in
 scripts/dataset/conversion/convert_to_spatial_memory_pcd_memmap.py, which is not an
 environment. The online instance comes from env_runner/maniskill_env_obs_wrapper_builder.py,
@@ -13,7 +13,7 @@ and for the config-versus-dataset assert that construction site carries.
 import torch
 from gym import spaces
 
-from diffusion_policy_3d.baseline_scene_integration.perception_utils import (
+from diffusion_policy_3d.scene_representations.perception_utils import (
     cam2world_cv_from_extrinsic_cv,
     depth_to_meters,
     farthest_point_downsample,

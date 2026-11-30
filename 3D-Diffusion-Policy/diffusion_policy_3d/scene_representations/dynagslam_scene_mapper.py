@@ -26,7 +26,7 @@ at rollout. Nothing in here may depend on gym, ManiSkill or SAPIEN.
 import numpy as np
 import torch
 
-from diffusion_policy_3d.baseline_scene_integration.base_scene_mapper import BaseSceneMapper
+from diffusion_policy_3d.scene_representations.base_scene_mapper import BaseSceneMapper
 
 # DynaGSLAM internals
 from dynagslam.scene.cameras import Camera

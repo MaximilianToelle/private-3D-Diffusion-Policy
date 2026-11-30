@@ -15,7 +15,7 @@ from omegaconf import OmegaConf
 
 from gsplat_envs.mani_skill.sensors import depth_obs_key
 from diffusion_policy_3d.dataset.multi_memmap_dataset import dataset_attrs, discover_dataset_paths
-from diffusion_policy_3d.baseline_scene_integration.roi_selection import HOLE_MARGIN
+from diffusion_policy_3d.scene_representations.roi_selection import HOLE_MARGIN
 from diffusion_policy_3d.env.maniskill.observation_wrapper.pcd.maniskill_pcd_wrapper import FusedPCDManiSkillDP3Wrapper, PhasedROIManiSkillDP3Wrapper, SingleStepPCDManiSkillDP3Wrapper
 from diffusion_policy_3d.env.maniskill.observation_wrapper.pcd.maniskill_pcd_spatial_memory_wrapper import SpatialMemoryPCDManiSkillDP3Wrapper
 
@@ -253,7 +253,7 @@ def spatial_memory_pcd(
             "RelativeEEControlWrapper only transforms gs_* keys, not 'point_cloud'."
         )
 
-    from diffusion_policy_3d.baseline_scene_integration.spatial_memory_pcd_scene_mapper import (
+    from diffusion_policy_3d.scene_representations.spatial_memory_pcd_scene_mapper import (
         SpatialMemoryPcdSceneMapper,
     )
 
@@ -317,7 +317,7 @@ def wrist_cam_nvblox_reconstruction(
 
     from omegaconf import OmegaConf
 
-    from diffusion_policy_3d.baseline_scene_integration.nvblox_scene_mapper import (
+    from diffusion_policy_3d.scene_representations.nvblox_scene_mapper import (
         read_dataset_perception_facts,
     )
     from diffusion_policy_3d.env.maniskill.observation_wrapper.nvblox.maniskill_wrist_cam_nvblox_wrapper import (
@@ -348,7 +348,7 @@ def wrist_cam_nvblox_reconstruction(
             device=device,
         )
     else:
-        from diffusion_policy_3d.baseline_scene_integration.nvblox_scene_mapper import (
+        from diffusion_policy_3d.scene_representations.nvblox_scene_mapper import (
             NvbloxSceneMapper,
             NvbloxSceneMapperConfig,
         )
@@ -407,7 +407,7 @@ def wrist_cam_dynagslam(
 
     from omegaconf import OmegaConf
 
-    from diffusion_policy_3d.baseline_scene_integration.dynagslam_scene_mapper import (
+    from diffusion_policy_3d.scene_representations.dynagslam_scene_mapper import (
         DynaGSLAMSceneMapper,
     )
     from diffusion_policy_3d.env.maniskill.observation_wrapper.dynagslam.maniskill_dynagslam_wrapper import (

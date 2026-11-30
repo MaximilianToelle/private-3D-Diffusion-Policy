@@ -22,7 +22,7 @@ import numpy as np
 import torch
 import trimesh
 
-from diffusion_policy_3d.baseline_scene_integration.perception_utils import (
+from diffusion_policy_3d.scene_representations.perception_utils import (
     fuse_cameras_with_normals,
     voxel_downsample_nearest_to_center,
 )

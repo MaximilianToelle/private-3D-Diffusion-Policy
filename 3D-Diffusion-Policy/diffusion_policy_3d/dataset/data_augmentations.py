@@ -1,11 +1,11 @@
 import torch
 from pytorch3d.ops import sample_farthest_points, ball_query
 
-from diffusion_policy_3d.baseline_scene_integration.perception_utils import (
+from diffusion_policy_3d.scene_representations.perception_utils import (
     farthest_point_downsample,
     regional_farthest_point_downsample,
 )
-from diffusion_policy_3d.baseline_scene_integration.roi_selection import region_budgets
+from diffusion_policy_3d.scene_representations.roi_selection import region_budgets
 
 
 class GaussianCompose:
@@ -76,7 +76,7 @@ class PointCloudFPS:
     fixed row count, together with num_valid_points.
 
     The sampling itself is shared by every point-based representation and lives in
-    baseline_scene_integration/perception_utils.py, where the observation wrappers take it from
+    scene_representations/perception_utils.py, where the observation wrappers take it from
     as well. This class contributes only what is specific to training: unpacking the observation
     dict, batching the call, and the random_start_point that lets training see a different subset
     of the same memory in every epoch while validation keeps one fixed subset.
@@ -107,7 +107,7 @@ class PointCloudFPS:
 class RegionalFPS:
     """
     Farthest Point Sampling of every region's pool on its own, for fused_pcd_phased
-    (baseline_scene_integration/roi_selection.py): the regions the roi_selection mode samples in
+    (scene_representations/roi_selection.py): the regions the roi_selection mode samples in
     each observation's phase, num_points split equally over them, a short region repeating its
     points. Batching and random_start_point as in PointCloudFPS.
     """

@@ -19,8 +19,8 @@ dataset a policy trains on and the observations it sees at rollout.
 
 import torch
 
-from diffusion_policy_3d.baseline_scene_integration.base_scene_mapper import BaseSceneMapper
-from diffusion_policy_3d.baseline_scene_integration.perception_utils import backproject_to_world
+from diffusion_policy_3d.scene_representations.base_scene_mapper import BaseSceneMapper
+from diffusion_policy_3d.scene_representations.perception_utils import backproject_to_world
 
 
 def _voxel_dedup_keep_points_per_rigid_body(points, rigid_body_index_per_point, voxel_size):

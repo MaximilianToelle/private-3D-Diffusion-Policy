@@ -1,6 +1,6 @@
 """Live-environment half of the dynagslam baseline.
 
-The scene mapper, ``DynaGSLAMSceneMapper`` in baseline_scene_integration/, reconstructs the
+The scene mapper, ``DynaGSLAMSceneMapper`` in scene_representations/, reconstructs the
 Gaussian map online from posed RGB-D frames. This wrapper is everything SAPIEN-specific
 around it: pulling the frame out of the ManiSkill observation, building the dynamic-object
 mask from the simulator's segmentation, and reducing the map to the fixed number of
@@ -25,7 +25,7 @@ import torch
 from gym import spaces
 from mani_skill.utils.structs.link import Link
 
-from diffusion_policy_3d.baseline_scene_integration.perception_utils import (
+from diffusion_policy_3d.scene_representations.perception_utils import (
     cam2world_cv_from_extrinsic_cv,
     depth_to_meters,
 )

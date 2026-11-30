@@ -96,12 +96,12 @@ online    live env      ->  observation wrapper  ------------------->  policy
 ```
 
 Both paths drive the same **scene mapper**, a stateful reconstruction component with `reset`,
-`integrate_frame` and `get_scene_representation` (`baseline_scene_integration/base_scene_mapper.py`).
+`integrate_frame` and `get_scene_representation` (`scene_representations/base_scene_mapper.py`).
 One implementation serving both is what keeps training data and rollout observations identical.
 
 A new baseline needs:
 
-1. A mapper in `baseline_scene_integration/`, shared tensor work in its `perception_utils.py`.
+1. A mapper in `scene_representations/`, shared tensor work in its `perception_utils.py`.
 2. A `config/scene_representation/<name>.yaml`, whose `params` are the single source of truth for
    mapper parameters.
 3. A converter in the outer repository that builds the mapper from that yaml and stamps the

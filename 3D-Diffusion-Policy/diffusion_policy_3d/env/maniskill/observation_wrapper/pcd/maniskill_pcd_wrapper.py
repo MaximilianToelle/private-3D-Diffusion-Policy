@@ -2,7 +2,7 @@ import torch
 from gym import spaces
 from torch.nn.utils.rnn import pad_sequence
 
-from diffusion_policy_3d.baseline_scene_integration.perception_utils import (
+from diffusion_policy_3d.scene_representations.perception_utils import (
     backproject_to_world,
     cam2world_cv_from_extrinsic_cv,
     depth_to_meters,
@@ -10,7 +10,7 @@ from diffusion_policy_3d.baseline_scene_integration.perception_utils import (
     fused_pcd,
     regional_farthest_point_downsample,
 )
-from diffusion_policy_3d.baseline_scene_integration.roi_selection import (
+from diffusion_policy_3d.scene_representations.roi_selection import (
     GRASP,
     REGIONS,
     hole_radius,
@@ -202,7 +202,7 @@ class FusedPCDManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
 
 class PhasedROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
     """
-    Phased region-of-interest wrapper (fused_pcd_phased, baseline_scene_integration/roi_selection.py).
+    Phased region-of-interest wrapper (fused_pcd_phased, scene_representations/roi_selection.py).
 
     Builds the per-region clouds of every camera of the current step with
     roi_selection.phased_roi_pcd, the function convert_to_fused_pcd_memmap.py --variant phased
