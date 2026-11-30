@@ -106,7 +106,7 @@ class PointCloudFPS:
 
 class RegionalFPS:
     """
-    Farthest Point Sampling of every region's pool on its own, for fused_pcd_phased
+    Farthest Point Sampling of every region's pool on its own, for fused_pcd_roi
     (scene_representations/roi_selection/): the points_per_region of the env's RoiSelection in
     each observation's phase, a short region repeating its points. Batching and
     random_start_point as in PointCloudFPS.

@@ -4,7 +4,7 @@ Loads the memmap dataset(s) written by scripts/dataset/conversion/convert_to_sin
 (the current frame's cloud, single_step_pcd), convert_to_spatial_memory_pcd_memmap.py (the
 cloud accumulated over the episode by the shared SpatialMemoryPcdSceneMapper, spatial_memory_pcd)
 or convert_to_fused_pcd_memmap.py (the cloud fused from all cameras, fused_pcd_dense, _sparse and
-_phased). All store per frame a farthest-point pool of the representation, padded to the pool size and
+_roi). All store per frame a farthest-point pool of the representation, padded to the pool size and
 accompanied by num_valid_points, plus the proprio and action keys shared with the other
 converters. Several converted datasets are pooled through MultiMemmapDataset, since conversion
 runs as a job array producing one dataset per recording.
@@ -16,9 +16,12 @@ milliseconds on the CPU, which the dataloader workers cannot hide, whereas one c
 whole batch costs about as much on the GPU. Training draws a fresh subset every epoch,
 validation a fixed one, which the augmentation controls through random_start_point.
 
-With region_pools (fused_pcd_phased) the pool is stored per region, (T, R, P, 3) with
+With region_pools (fused_pcd_roi) the pool is stored per region, (T, R, P, 3) with
 num_region_points (T, R) instead of num_valid_points, plus the phase of every step; the
 RegionalFPS augmentation samples it.
+
+The point channels: the position, then with point_normals the unit surface normal, then with
+point_colors the color (point_color, rgb in [0, 1]).
 
 The policy's proprio and actions (representation_space), the cloud always in the robot base frame:
     abs_joint_pos  proprio (9)  joint positions, 7 arm + 2 fingers
@@ -61,16 +64,19 @@ class PointCloudMemmapDataset(MultiMemmapDataset):
             held_out_start_yaw_deg=None,
             held_out_dataset_path=None,
             point_normals=False,
+            point_colors=False,
             region_pools=False,
             representation_space="abs_joint_pos",
             ):
         """point_normals: every point also carries its unit surface normal as three more
-        channels, from the point_normal array of the fused_pcd datasets. region_pools: the
-        datasets store a pool per region and the phase of every step (fused_pcd_phased).
+        channels, from the point_normal array of the fused_pcd datasets. point_colors: and its
+        color, from the point_color array of the fused_pcd_roi datasets. region_pools: the
+        datasets store a pool per region and the phase of every step (fused_pcd_roi).
         representation_space: abs_joint_pos | abs_ee_pose, the policy's proprio and actions."""
         assert representation_space in ("abs_joint_pos", "abs_ee_pose"), representation_space
         self.representation_space = representation_space
         self.point_normals = point_normals
+        self.point_colors = point_colors
         self.region_pools = region_pools
         # the real rows of each stored pool
         self.pool_size_key = 'num_region_points' if region_pools else 'num_valid_points'
@@ -126,7 +132,8 @@ class PointCloudMemmapDataset(MultiMemmapDataset):
 
     def _sampler_keys(self):
         return (['point_cloud', self.pool_size_key] + self._low_dim_keys()
-                + (['point_normal'] if self.point_normals else []) + (['phase'] if self.region_pools else [])
+                + (['point_normal'] if self.point_normals else []) + (['point_color'] if self.point_colors else [])
+                + (['phase'] if self.region_pools else [])
                 + self.actor_keys)
 
     def get_episode_init_data(self, global_episode_idx):
@@ -180,19 +187,23 @@ class PointCloudMemmapDataset(MultiMemmapDataset):
         # --- Positions (preserving 3D aspect ratio) ---
         # The cloud is scaled by ONE radius on all three axes, so the scene keeps its true
         # proportions and only the largest axis reaches the [-1, 1] boundary.
-        pos_min, pos_max, pos_mean, pos_std = self._point_cloud_stats(per_buffer_frame_indices)
-        normalizer['point_cloud'] = SingleFieldLinearNormalizer.create_center_radius(
+        pos_min, pos_max, pos_mean, pos_std, color_min, color_max = self._point_cloud_stats(per_buffer_frame_indices)
+        channel_normalizers = [SingleFieldLinearNormalizer.create_center_radius(
             pos_min, pos_max,
-            input_stats_dict={'min': pos_min, 'max': pos_max, 'mean': pos_mean, 'std': pos_std})
+            input_stats_dict={'min': pos_min, 'max': pos_max, 'mean': pos_mean, 'std': pos_std})]
         if self.point_normals:
             # the unit normals pass unchanged (scale 1, offset 0)
-            positions = normalizer['point_cloud'].params_dict
-            normal_stats = {'min': -torch.ones(3), 'max': torch.ones(3), 'mean': torch.zeros(3), 'std': torch.ones(3)}
-            normalizer['point_cloud'] = SingleFieldLinearNormalizer.create_manual(
-                scale=torch.cat([positions['scale'].detach(), torch.ones(3)]),
-                offset=torch.cat([positions['offset'].detach(), torch.zeros(3)]),
-                input_stats_dict={key: torch.cat([positions['input_stats'][key].detach(), value])
-                                  for key, value in normal_stats.items()})
+            channel_normalizers.append(SingleFieldLinearNormalizer.create_manual(
+                scale=torch.ones(3), offset=torch.zeros(3),
+                input_stats_dict={'min': -torch.ones(3), 'max': torch.ones(3), 'mean': torch.zeros(3), 'std': torch.ones(3)}))
+        if self.point_colors:
+            # each color channel from its training min and max to [-1, 1], as DP3 normalizes its clouds
+            channel_normalizers.append(SingleFieldLinearNormalizer.create_per_dof_min_max(color_min, color_max, identity_dims=[]))
+        normalizer['point_cloud'] = SingleFieldLinearNormalizer.create_manual(
+            scale=torch.cat([channels.params_dict['scale'].detach() for channels in channel_normalizers]),
+            offset=torch.cat([channels.params_dict['offset'].detach() for channels in channel_normalizers]),
+            input_stats_dict={key: torch.cat([channels.params_dict['input_stats'][key].detach() for channels in channel_normalizers])
+                              for key in ('min', 'max', 'mean', 'std')})
 
         # --- Actions and agent proprioception: per-DOF min/max (individual physical
         # ranges), the dims already in [-1, 1] -> identity ---
@@ -208,14 +219,17 @@ class PointCloudMemmapDataset(MultiMemmapDataset):
         return normalizer
 
     def _point_cloud_stats(self, per_buffer_frame_indices):
-        """Component-wise min, max, mean and standard deviation over the valid points of the
-        given frames, accumulated across all buffers. The frames are walked in blocks, because
+        """Component-wise min, max, mean and standard deviation of the positions and, with
+        point_colors, min and max of the colors over the valid points of the given frames,
+        accumulated across all buffers. The frames are walked in blocks, because
         materializing every padded cloud of the dataset at once would copy several gigabytes,
         and the padding rows have to be excluded or they would drag the statistics towards the
         origin. Mean and standard deviation come from running sums accumulated in the same
         pass, in float64 because summing millions of coordinates in float32 loses precision."""
         pos_min = torch.full((3,), float('inf'))
         pos_max = torch.full((3,), float('-inf'))
+        color_min = torch.full((3,), float('inf'))
+        color_max = torch.full((3,), float('-inf'))
         coordinate_sum = torch.zeros(3, dtype=torch.float64)
         squared_coordinate_sum = torch.zeros(3, dtype=torch.float64)
         num_points = 0
@@ -232,11 +246,15 @@ class PointCloudMemmapDataset(MultiMemmapDataset):
                 coordinate_sum += points.to(torch.float64).sum(dim=0)
                 squared_coordinate_sum += points.to(torch.float64).square().sum(dim=0)
                 num_points += points.shape[0]
+                if self.point_colors:
+                    colors = torch.from_numpy(replay_buffer['point_color'][block][is_valid])
+                    color_min = torch.minimum(color_min, colors.min(dim=0)[0])
+                    color_max = torch.maximum(color_max, colors.max(dim=0)[0])
 
         pos_mean = coordinate_sum / num_points
         pos_variance = squared_coordinate_sum / num_points - pos_mean.square()
         return (pos_min, pos_max, pos_mean.to(torch.float32),
-                pos_variance.clamp(min=0.0).sqrt().to(torch.float32))
+                pos_variance.clamp(min=0.0).sqrt().to(torch.float32), color_min, color_max)
 
     def __getitem__(self, idx: int) -> Dict[str, torch.Tensor]:
         buf_idx, local_idx = self._global_sample_to_local(idx)
@@ -252,7 +270,8 @@ class PointCloudMemmapDataset(MultiMemmapDataset):
                 # num_points on the GPU and needs num_valid_points as the per-cloud length.
                 'point_cloud': torch.from_numpy(np.concatenate(
                     [sample['point_cloud'][:self.n_obs_steps]]
-                    + ([sample['point_normal'][:self.n_obs_steps]] if self.point_normals else []), axis=-1)),
+                    + ([sample['point_normal'][:self.n_obs_steps]] if self.point_normals else [])
+                    + ([sample['point_color'][:self.n_obs_steps]] if self.point_colors else []), axis=-1)),
                 self.pool_size_key: torch.from_numpy(sample[self.pool_size_key][:self.n_obs_steps].astype(np.int64)),
                 **({'phase': torch.from_numpy(sample['phase'][:self.n_obs_steps].astype(np.int64))} if self.region_pools else {}),
                 'agent_proprio': torch.from_numpy(self._agent_proprio(sample)[:self.n_obs_steps].astype(np.float32)),

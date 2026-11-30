@@ -89,22 +89,27 @@ def backproject_to_world(
 GL_TO_CV_AXES = (1.0, -1.0, -1.0)  # OpenGL camera axes (x right, y up, z back) -> OpenCV (x right, y down, z forward)
 
 
-def fuse_cameras_with_normals(depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv, pixel_masks=None):
+def fuse_cameras(depths_m, segmentations, intrinsics, cam2worlds_cv, pixel_masks=None, normals_gl=None, rgbs=None):
     """Backproject several cameras into one world-frame cloud. Per camera: depth (H, W) in meters,
-    0 invalid; the renderer's unit surface normal (H, W, 3) in the OpenGL camera frame, as
-    ManiSkill's normal texture delivers it; segmentation (H, W); intrinsic (3, 3) and
-    cam2world_cv (4, 4); optionally pixel_mask (H, W), the pixels to backproject. Returns points
-    (P, 3), unit normals (P, 3) and labels (P,) of all valid (and masked) pixels."""
+    0 invalid; segmentation (H, W); intrinsic (3, 3); cam2world_cv (4, 4); optionally pixel_mask
+    (H, W), the pixels to backproject, the renderer's unit surface normal (H, W, 3) in the OpenGL
+    camera frame, as ManiSkill's normal texture delivers it, and rgb (H, W, 3) in [0, 1]. Returns
+    the cloud (P, 3 + channels) of all valid (and masked) pixels, the position followed by the
+    unit normal in the world frame (with normals_gl) and the color (with rgbs), and labels (P,)."""
     if pixel_masks is not None:
         depths_m = [torch.where(pixel_mask, depth_m, 0.0) for depth_m, pixel_mask in zip(depths_m, pixel_masks)]
-    points, normals, labels = [], [], []
-    for depth_m, normal_gl, segmentation, intrinsic, cam2world_cv in zip(depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv):
+    clouds, labels = [], []
+    for camera, (depth_m, segmentation, intrinsic, cam2world_cv) in enumerate(zip(depths_m, segmentations, intrinsics, cam2worlds_cv)):
         camera_points, camera_labels = backproject_to_world(depth_m, intrinsic, cam2world_cv, segmentation)
-        normal_cv = normal_gl[depth_m > 0] * normal_gl.new_tensor(GL_TO_CV_AXES)
-        points.append(camera_points)
-        normals.append(torch.nn.functional.normalize(normal_cv @ cam2world_cv[:3, :3].T.to(normal_cv.dtype), dim=-1))
+        channels = [camera_points]
+        if normals_gl is not None:
+            normal_cv = normals_gl[camera][depth_m > 0] * normals_gl[camera].new_tensor(GL_TO_CV_AXES)
+            channels.append(torch.nn.functional.normalize(normal_cv @ cam2world_cv[:3, :3].T.to(normal_cv.dtype), dim=-1))
+        if rgbs is not None:
+            channels.append(rgbs[camera][depth_m > 0])
+        clouds.append(torch.cat(channels, dim=-1))
         labels.append(camera_labels)
-    return torch.cat(points), torch.cat(normals), torch.cat(labels)
+    return torch.cat(clouds), torch.cat(labels)
 
 
 def voxel_downsample_nearest_to_center(points, voxel_size, labels=None):
@@ -130,12 +135,12 @@ def voxel_downsample_nearest_to_center(points, voxel_size, labels=None):
 def fused_pcd(depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv, is_body, scene_representation):
     """One frame of the fused_pcd_dense / fused_pcd_sparse representation
     (config/scene_representation/fused_pcd.yaml), for the converter and the observation wrapper:
-    the cameras fused (fuse_cameras_with_normals), the points selected and one point kept per
-    voxel. Without a crop_box the selected points are those whose segmentation label is_body (bool
-    lookup by label) marks, one per voxel and segmented body. The converter stores a
-    farthest_point_pool of the result, the wrapper samples it directly. Returns points (N, 3) and
-    unit normals (N, 3)."""
-    points, normals, labels = fuse_cameras_with_normals(depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv)
+    the cameras fused (fuse_cameras), the points selected and one point kept per voxel. Without a
+    crop_box the selected points are those whose segmentation label is_body (bool lookup by
+    label) marks, one per voxel and segmented body. The converter stores a farthest_point_pool of
+    the result, the wrapper samples it directly. Returns points (N, 3) and unit normals (N, 3)."""
+    cloud, labels = fuse_cameras(depths_m, segmentations, intrinsics, cam2worlds_cv, normals_gl=normals_gl)
+    points, normals = cloud[:, :3], cloud[:, 3:]
     crop_box = scene_representation["crop_box"]
     if crop_box is None:
         selected = is_body[labels]

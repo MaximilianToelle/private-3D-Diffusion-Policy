@@ -11,7 +11,7 @@ representation_space: abs_joint_pos
 
 network:
   _target_: diffusion_policy_3d.policy.dp3.DP3
-  use_pc_color: false
+  use_pc_color: ${scene_representation.point_colors}
   # pointnet_normals (PointNetEncoderXYZNormals) when the scene representation adds each point's normal
   pointnet_type: ${eval:'"pointnet_normals" if ${scene_representation.point_normals} else "pointnet"'}
   pointcloud_encoder_cfg:

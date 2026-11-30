@@ -13,9 +13,9 @@ static_roi_selection to every region in every phase. The phase follows the gripp
 (next_phase).
 
 Conversion, training and evaluation use this one class. The converter
-(convert_to_fused_pcd_memmap.py --variant phased) stores a farthest-point pool per region and the
+(convert_to_fused_pcd_memmap.py --variant roi) stores a farthest-point pool per region and the
 phase of every observation; the RegionalFPS augmentation samples the pools with
-points_per_region; the evaluation wrapper (PhasedROIManiSkillDP3Wrapper) builds the region clouds
+points_per_region; the evaluation wrapper (ROIManiSkillDP3Wrapper) builds the region clouds
 from the rendered cameras and advances the phase with every executed action.
 
 The regions come from the ground-truth segmentation (and a crop from ground-truth actor poses),
@@ -26,10 +26,7 @@ import json
 import numpy as np
 import torch
 
-from diffusion_policy_3d.scene_representations.perception_utils import (
-    fuse_cameras_with_normals,
-    voxel_downsample_nearest_to_center,
-)
+from diffusion_policy_3d.scene_representations.perception_utils import fuse_cameras, voxel_downsample_nearest_to_center
 
 ROI_SELECTION_MODES = ("static_roi_selection", "phased_roi_selection")
 
@@ -87,21 +84,22 @@ class RoiSelection:
                 points[phase, region_names.index(region)] = share + (rank < remainder)
         return points
 
-    def region_point_clouds(self, depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv, actor_poses, voxel_size):
-        """The clouds of one observation, one per region in SEGMENTED_REGIONS order, each (N, 6):
-        position and unit surface normal in the robot base frame. Per camera: depth (H, W) in
-        meters, 0 invalid; normal (H, W, 3) in the OpenGL camera frame; segmentation (H, W);
-        intrinsic (3, 3); cam2world_cv (4, 4). actor_poses: actor name -> [x, y, z, qw, qx, qy, qz],
-        for crop_regions. Only the pixels of the regions' bodies are backprojected, crop_regions
-        drops points, and one point is kept per voxel and segmented body."""
+    def region_point_clouds(self, depths_m, segmentations, intrinsics, cam2worlds_cv, actor_poses, voxel_size,
+                            normals_gl=None, rgbs=None):
+        """The clouds of one observation, one per region in SEGMENTED_REGIONS order, each
+        (N, 3 + channels): the position in the robot base frame, followed by the unit surface
+        normal (with normals_gl) and the color (with rgbs). Per camera: depth (H, W) in meters, 0
+        invalid; segmentation (H, W); intrinsic (3, 3); cam2world_cv (4, 4); normal (H, W, 3) in
+        the OpenGL camera frame; rgb (H, W, 3) in [0, 1]. actor_poses: actor name -> [x, y, z, qw,
+        qx, qy, qz], for crop_regions. Only the pixels of the regions' bodies are backprojected,
+        crop_regions drops points, and one point is kept per voxel and segmented body."""
         pixel_masks = [self.region_of_segmentation_id[segmentation] >= 0 for segmentation in segmentations]
-        points, normals, segmentation_ids = fuse_cameras_with_normals(
-            depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv, pixel_masks)
+        cloud, segmentation_ids = fuse_cameras(depths_m, segmentations, intrinsics, cam2worlds_cv, pixel_masks, normals_gl, rgbs)
         regions = self.region_of_segmentation_id[segmentation_ids]
-        kept = self.crop_regions(points, regions, actor_poses)
-        points, normals, segmentation_ids, regions = points[kept], normals[kept], segmentation_ids[kept], regions[kept]
-        kept = voxel_downsample_nearest_to_center(points, voxel_size, segmentation_ids)
-        cloud, regions = torch.cat([points[kept], normals[kept]], dim=-1), regions[kept]
+        kept = self.crop_regions(cloud[:, :3], regions, actor_poses)
+        cloud, segmentation_ids, regions = cloud[kept], segmentation_ids[kept], regions[kept]
+        kept = voxel_downsample_nearest_to_center(cloud[:, :3], voxel_size, segmentation_ids)
+        cloud, regions = cloud[kept], regions[kept]
         return [cloud[regions == region] for region in range(len(self.SEGMENTED_REGIONS))]
 
     def crop_regions(self, points, regions, actor_poses) -> torch.Tensor:

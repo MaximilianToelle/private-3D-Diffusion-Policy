@@ -87,11 +87,12 @@ class ObservedStepRenderingWrapper(ManiSkillDP3BaseObsWrapper):
     rgb at every step. ManiSkill renders nothing inside its step (obs_mode state_dict, asserted by
     the builders). The images stay on the GPU, where the point clouds are built (copying a texture
     to the CPU takes 5-7 ms, reading it on the GPU 1.3 ms). Subclasses build their perception from
-    _read_cameras.
+    _read_cameras, of the observed_modalities they render.
     """
 
-    def __init__(self, env, representation_space, agent_proprio_dim, video_cam_name, device):
+    def __init__(self, env, representation_space, agent_proprio_dim, video_cam_name, observed_modalities, device):
         self.compute_device = torch.device(device)
+        self.observed_modalities = set(observed_modalities)
         super().__init__(env, representation_space, agent_proprio_dim, render_cam_name=video_cam_name)
 
     def _render_cameras(self, observe):
@@ -108,7 +109,7 @@ class ObservedStepRenderingWrapper(ManiSkillDP3BaseObsWrapper):
         for name in cameras:
             camera = base_env.scene.sensors[name]
             camera.capture()
-            modalities = ({'depth', 'segmentation', 'normal'} if observe else set()) | ({'rgb'} if name == self.render_cam_name else set())
+            modalities = (self.observed_modalities if observe else set()) | ({'rgb'} if name == self.render_cam_name else set())
             shader = camera.config.shader_config
             sensor_data[name] = {}
             for texture_name, texture_modalities in shader.texture_names.items():
@@ -130,19 +131,25 @@ class ObservedStepRenderingWrapper(ManiSkillDP3BaseObsWrapper):
 
     def _read_cameras(self, obs):
         """Every camera, in the converter's (sorted) order, on the compute device: lists of depth in
-        meters, normal (OpenGL camera frame), segmentation, intrinsic_cv and cam2world_cv, as
+        meters, segmentation, intrinsic_cv and cam2world_cv, and the normal (OpenGL camera frame)
+        and the rgb in [0, 1] where observed (None otherwise), as
         convert_to_fused_pcd_memmap.read_cameras reads them from a recording. The leading index
         drops the batch of the single environment, the trailing one the single depth /
         segmentation channel."""
-        depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv = [], [], [], [], []
+        depths_m, segmentations, intrinsics, cam2worlds_cv = [], [], [], []
+        normals_gl = [] if 'normal' in self.observed_modalities else None
+        rgbs = [] if 'rgb' in self.observed_modalities else None
         for camera in sorted(obs['sensor_data']):
             sensor, params = obs['sensor_data'][camera], obs['sensor_param'][camera]
             depths_m.append(depth_to_meters(sensor[self.depth_key][0, ..., 0].to(self.compute_device)))
-            normals_gl.append(sensor['normal'][0].to(self.compute_device).float())
             segmentations.append(sensor['segmentation'][0, ..., 0].to(self.compute_device).long())
             intrinsics.append(params['intrinsic_cv'][0].to(self.compute_device))
             cam2worlds_cv.append(cam2world_cv_from_extrinsic_cv(params['extrinsic_cv'][0].to(self.compute_device)))
-        return depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv
+            if normals_gl is not None:
+                normals_gl.append(sensor['normal'][0].to(self.compute_device).float())
+            if rgbs is not None:
+                rgbs.append(sensor['rgb'][0].to(self.compute_device).float() / 255)
+        return depths_m, segmentations, intrinsics, cam2worlds_cv, normals_gl, rgbs
 
 
 class FusedPCDManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
@@ -166,7 +173,8 @@ class FusedPCDManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
         self.num_points = scene_representation["num_points"]
         self.point_normals = point_normals
 
-        super().__init__(env, representation_space, agent_proprio_dim, video_cam_name, device)
+        # fused_pcd computes the normals also when the policy does not read them
+        super().__init__(env, representation_space, agent_proprio_dim, video_cam_name, {'depth', 'segmentation', 'normal'}, device)
 
         # Without a crop box, fused_pcd keeps the points whose segmentation id this marks.
         segmentation_id_map = self.env.unwrapped.segmentation_id_map
@@ -182,7 +190,7 @@ class FusedPCDManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
         }
 
     def _get_perception_obs_dict(self, obs, step):
-        depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv = self._read_cameras(obs)
+        depths_m, segmentations, intrinsics, cam2worlds_cv, normals_gl, _ = self._read_cameras(obs)
         points, normals = fused_pcd(depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv, self.is_body, self.scene_representation)
         cloud = torch.cat([points, normals], dim=-1) if self.point_normals else points
         return {
@@ -191,28 +199,31 @@ class FusedPCDManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
         }
 
 
-class PhasedROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
+class ROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
     """
-    Region-of-interest wrapper (fused_pcd_phased, scene_representations/roi_selection/).
+    Region-of-interest wrapper (fused_pcd_roi, scene_representations/roi_selection/).
 
     Builds the region clouds of every camera of the current step with the env's RoiSelection
-    (region_point_clouds, which convert_to_fused_pcd_memmap.py --variant phased builds the dataset
+    (region_point_clouds, which convert_to_fused_pcd_memmap.py --variant roi builds the dataset
     with), from the env's ground-truth segmentation and actor poses, and samples them as the
     validation path of the RegionalFPS augmentation does: points_per_region of the
     roi_selection_mode in the current phase, without a random start, which returns the same
     points as sampling the dataset's per-region farthest-point pools. The phase follows the
-    executed gripper commands as in the converter and starts at 0 every reset.
+    executed gripper commands as in the converter and starts at 0 every reset. With point_normals
+    every point carries its unit surface normal, with point_colors its color, three channels each.
     """
 
     def __init__(self, env, representation_space, agent_proprio_dim, video_cam_name, scene_representation,
-                 roi_selection_mode, point_normals, device):
+                 roi_selection_mode, point_normals, point_colors, device):
         # Perception params must be set BEFORE super().__init__() (which calls
         # _perception_observation_space, reading self.num_points).
         self.scene_representation = scene_representation
         self.num_points = scene_representation["num_points"]
         self.point_normals = point_normals
+        self.point_colors = point_colors
 
-        super().__init__(env, representation_space, agent_proprio_dim, video_cam_name, device)
+        observed_modalities = {'depth', 'segmentation'} | ({'normal'} if point_normals else set()) | ({'rgb'} if point_colors else set())
+        super().__init__(env, representation_space, agent_proprio_dim, video_cam_name, observed_modalities, device)
 
         base_env = self.env.unwrapped
         segmentation_id_to_name = {seg_id: body.name for seg_id, body in base_env.segmentation_id_map.items()}
@@ -224,7 +235,7 @@ class PhasedROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
         return {
             'point_cloud': spaces.Box(
                 low=-float('inf'), high=float('inf'),
-                shape=(self.num_points, 6 if self.point_normals else 3), dtype='float32'),
+                shape=(self.num_points, 3 + 3 * self.point_normals + 3 * self.point_colors), dtype='float32'),
         }
 
     def _reset_perception_state(self):
@@ -236,12 +247,11 @@ class PhasedROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
         return super().step(action, observe)
 
     def _get_perception_obs_dict(self, obs, step):
-        depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv = self._read_cameras(obs)
+        depths_m, segmentations, intrinsics, cam2worlds_cv, normals_gl, rgbs = self._read_cameras(obs)
         actor_poses = {name: actor.pose.raw_pose[0].cpu().numpy() for name, actor in self.env.unwrapped.scene.actors.items()}
         region_clouds = self.roi_selection.region_point_clouds(
-            depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv, actor_poses, self.scene_representation["voxel_size"])
-        if not self.point_normals:
-            region_clouds = [region_cloud[:, :3] for region_cloud in region_clouds]
+            depths_m, segmentations, intrinsics, cam2worlds_cv, actor_poses, self.scene_representation["voxel_size"],
+            normals_gl=normals_gl, rgbs=rgbs)
         num_region_points = torch.tensor([len(region_cloud) for region_cloud in region_clouds], device=self.compute_device)
         return {
             'point_cloud': regional_farthest_point_downsample(

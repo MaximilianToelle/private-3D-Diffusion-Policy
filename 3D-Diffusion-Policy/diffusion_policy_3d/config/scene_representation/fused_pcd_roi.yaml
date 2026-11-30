@@ -6,7 +6,7 @@ defaults:
   - fused_pcd
   - _self_
 
-name: fused_pcd_phased
+name: fused_pcd_roi
 
 # phased_roi_selection: the active regions of the current phase; static_roi_selection: all
 # regions throughout. Acts only where num_points are sampled, so both modes train on the same
@@ -17,8 +17,9 @@ dataset:
   region_pools: true
 
 obs_wrapper_builder:
-  _target_: diffusion_policy_3d.env_runner.maniskill_env_obs_wrapper_builder.phased_roi_pcd
+  _target_: diffusion_policy_3d.env_runner.maniskill_env_obs_wrapper_builder.roi_pcd
   roi_selection_mode: ${scene_representation.roi_selection_mode}
+  point_colors: ${scene_representation.point_colors}
 
 train_data_augmentations:
   - _target_: diffusion_policy_3d.dataset.data_augmentations.RegionalFPS
