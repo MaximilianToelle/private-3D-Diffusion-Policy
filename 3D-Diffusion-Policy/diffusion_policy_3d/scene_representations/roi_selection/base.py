@@ -1,0 +1,115 @@
+"""
+Region-of-interest (ROI) selection: which points of the fused cameras the policy sees
+
+A task's subclass names its regions and its phases:
+
+    SEGMENTED_REGIONS         region name -> the segmented bodies whose pixels belong to it. The
+                              active regions share num_points equally, so the bodies of one
+                              region (the two fingers) share one region's points.
+    ACTIVE_REGIONS_PER_PHASE  phase name -> the regions that get points in that phase.
+
+Two modes: phased_roi_selection gives points to the active regions of the current phase,
+static_roi_selection to every region in every phase. The phase follows the gripper command
+(next_phase).
+
+Conversion, training and evaluation use this one class. The converter
+(convert_to_fused_pcd_memmap.py --variant phased) stores a farthest-point pool per region and the
+phase of every observation; the RegionalFPS augmentation samples the pools with
+points_per_region; the evaluation wrapper (PhasedROIManiSkillDP3Wrapper) builds the region clouds
+from the rendered cameras and advances the phase with every executed action.
+
+The regions come from the ground-truth segmentation (and a crop from ground-truth actor poses),
+so the selection is privileged.
+"""
+import json
+
+import numpy as np
+import torch
+
+from diffusion_policy_3d.scene_representations.perception_utils import (
+    fuse_cameras_with_normals,
+    voxel_downsample_nearest_to_center,
+)
+
+ROI_SELECTION_MODES = ("static_roi_selection", "phased_roi_selection")
+
+
+class RoiSelection:
+    SEGMENTED_REGIONS: dict
+    ACTIVE_REGIONS_PER_PHASE: dict
+
+    def __init__(self, env_kwargs: dict, segmentation_id_to_name: dict, device):
+        """env_kwargs: the env's gymnasium.make arguments, for a task whose regions depend on them
+        (the insertion's piece). segmentation_id_to_name: the scene's segmentation id -> body name."""
+        region_of_body = {body: region for region, bodies in enumerate(self.SEGMENTED_REGIONS.values()) for body in bodies}
+        missing = set(region_of_body) - set(segmentation_id_to_name.values())
+        assert not missing, f"the scene has no segmented bodies {missing}"
+        # segmentation id -> index into SEGMENTED_REGIONS, -1 for a body of no region
+        self.region_of_segmentation_id = torch.full((max(segmentation_id_to_name) + 1,), -1, dtype=torch.long, device=device)
+        for segmentation_id, name in segmentation_id_to_name.items():
+            self.region_of_segmentation_id[segmentation_id] = region_of_body.get(name, -1)
+
+    @classmethod
+    def next_phase(cls, phase: int, gripper_command: float) -> int:
+        """Phase after one executed action. Every task starts with the gripper open, so phases
+        alternate between gripper open (0, 2, 4) and gripper closed (1, 3): an open phase ends at
+        the first closing command (< 0), a closed phase at the first opening command (> 0). The
+        last phase never ends."""
+        if phase == len(cls.ACTIVE_REGIONS_PER_PHASE) - 1:
+            return phase
+        gripper_open = phase % 2 == 0
+        if (gripper_open and gripper_command < 0) or (not gripper_open and gripper_command > 0):
+            return phase + 1
+        return phase
+
+    @classmethod
+    def episode_phases(cls, gripper_commands) -> np.ndarray:
+        """Phase of every observation of a recorded episode: observation t follows the commands 0..t-1."""
+        phase, phases = 0, []
+        for gripper_command in gripper_commands:
+            phases.append(phase)
+            phase = cls.next_phase(phase, gripper_command)
+        return np.array(phases)
+
+    @classmethod
+    def points_per_region(cls, roi_selection_mode: str, num_points: int) -> torch.Tensor:
+        """(phases, regions): num_points split equally over the regions active in each phase
+        (phased_roi_selection) or over all regions in every phase (static_roi_selection), the
+        remainder to the first ones, 0 for the others."""
+        assert roi_selection_mode in ROI_SELECTION_MODES, roi_selection_mode
+        region_names = list(cls.SEGMENTED_REGIONS)
+        points = torch.zeros(len(cls.ACTIVE_REGIONS_PER_PHASE), len(region_names), dtype=torch.long)
+        for phase, active_regions in enumerate(cls.ACTIVE_REGIONS_PER_PHASE.values()):
+            if roi_selection_mode == "static_roi_selection":
+                active_regions = region_names
+            share, remainder = divmod(num_points, len(active_regions))
+            for rank, region in enumerate(active_regions):
+                points[phase, region_names.index(region)] = share + (rank < remainder)
+        return points
+
+    def region_point_clouds(self, depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv, actor_poses, voxel_size):
+        """The clouds of one observation, one per region in SEGMENTED_REGIONS order, each (N, 6):
+        position and unit surface normal in the robot base frame. Per camera: depth (H, W) in
+        meters, 0 invalid; normal (H, W, 3) in the OpenGL camera frame; segmentation (H, W);
+        intrinsic (3, 3); cam2world_cv (4, 4). actor_poses: actor name -> [x, y, z, qw, qx, qy, qz],
+        for crop_regions. Only the pixels of the regions' bodies are backprojected, crop_regions
+        drops points, and one point is kept per voxel and segmented body."""
+        pixel_masks = [self.region_of_segmentation_id[segmentation] >= 0 for segmentation in segmentations]
+        points, normals, segmentation_ids = fuse_cameras_with_normals(
+            depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv, pixel_masks)
+        regions = self.region_of_segmentation_id[segmentation_ids]
+        kept = self.crop_regions(points, regions, actor_poses)
+        points, normals, segmentation_ids, regions = points[kept], normals[kept], segmentation_ids[kept], regions[kept]
+        kept = voxel_downsample_nearest_to_center(points, voxel_size, segmentation_ids)
+        cloud, regions = torch.cat([points[kept], normals[kept]], dim=-1), regions[kept]
+        return [cloud[regions == region] for region in range(len(self.SEGMENTED_REGIONS))]
+
+    def crop_regions(self, points, regions, actor_poses) -> torch.Tensor:
+        """Which points (P,) to keep, given the region of each (P,): all, unless a task crops a region."""
+        return torch.ones_like(regions, dtype=torch.bool)
+
+    @classmethod
+    def dataset_stamp(cls) -> dict:
+        """What the stored pools and phases depend on: the converter stamps it into the dataset and
+        evaluation asserts it unchanged. JSON-normalized (tuples as lists), as the dataset stores it."""
+        return json.loads(json.dumps(dict(segmented_regions=cls.SEGMENTED_REGIONS, phases=list(cls.ACTIVE_REGIONS_PER_PHASE))))

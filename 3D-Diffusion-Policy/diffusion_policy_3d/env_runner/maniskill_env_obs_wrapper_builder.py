@@ -15,7 +15,7 @@ from omegaconf import OmegaConf
 
 from gsplat_envs.mani_skill.sensors import depth_obs_key
 from diffusion_policy_3d.dataset.multi_memmap_dataset import dataset_attrs, discover_dataset_paths
-from diffusion_policy_3d.scene_representations.roi_selection import HOLE_MARGIN
+from diffusion_policy_3d.scene_representations.roi_selection import ROI_SELECTIONS
 from diffusion_policy_3d.env.maniskill.observation_wrapper.pcd.maniskill_pcd_wrapper import FusedPCDManiSkillDP3Wrapper, PhasedROIManiSkillDP3Wrapper, SingleStepPCDManiSkillDP3Wrapper
 from diffusion_policy_3d.env.maniskill.observation_wrapper.pcd.maniskill_pcd_spatial_memory_wrapper import SpatialMemoryPCDManiSkillDP3Wrapper
 
@@ -187,15 +187,15 @@ def phased_roi_pcd(
     agent_proprio_dim,
     video_cam_name,
     scene_representation,
-    roi_selection,
+    roi_selection_mode,
     point_normals,
     dataset_path,
 ):
     """
-    Phased region-of-interest perception head (config/scene_representation/fused_pcd_phased.yaml):
-    the per-region pools of convert_to_fused_pcd_memmap.py --variant phased (stamp asserted, and
-    the hole margin the datasets were converted with against roi_selection.HOLE_MARGIN), sampled
-    by the roi_selection mode. video_cam_name only picks the camera of the evaluation videos.
+    Region-of-interest perception head (config/scene_representation/fused_pcd_phased.yaml): the
+    per-region pools of convert_to_fused_pcd_memmap.py --variant phased (stamp asserted, and the
+    env's RoiSelection.dataset_stamp against the one the datasets were converted with), sampled
+    by the roi_selection_mode. video_cam_name only picks the camera of the evaluation videos.
     """
     assert representation_space in ("abs_joint_pos", "abs_ee_pose"), (
         f"the phased point cloud lies in the robot base frame, so it supports abs_joint_pos and abs_ee_pose only, got '{representation_space}'")
@@ -205,10 +205,11 @@ def phased_roi_pcd(
     assert base_env.unwrapped.depth_mode == "gt", (
         "the phased point-cloud wrapper reads the renderer's ground-truth depth only, not a depth_mode's")
     composed = scene_representation_of_datasets(base_env, scene_representation, dataset_path)
+    roi_selection_stamp = ROI_SELECTIONS[base_env.unwrapped.spec.id].dataset_stamp()
     for path in discover_dataset_paths(dataset_path):
-        assert dataset_attrs(path)["hole_margin"] == HOLE_MARGIN, (
-            f"{path} was converted with the hole margin {dataset_attrs(path)['hole_margin']}, "
-            f"roi_selection.HOLE_MARGIN is {HOLE_MARGIN} -- reconvert the dataset or revert the constant.")
+        assert dataset_attrs(path).get("roi_selection") == roi_selection_stamp, (
+            f"{path} was converted with the ROI selection {dataset_attrs(path).get('roi_selection')}, "
+            f"the env's is {roi_selection_stamp} -- reconvert the dataset or revert the RoiSelection.")
 
     return PhasedROIManiSkillDP3Wrapper(
         base_env,
@@ -216,7 +217,7 @@ def phased_roi_pcd(
         agent_proprio_dim=agent_proprio_dim,
         video_cam_name=video_cam_name,
         scene_representation=composed,
-        roi_selection=roi_selection,
+        roi_selection_mode=roi_selection_mode,
         point_normals=point_normals,
         device=device,
     )

@@ -5,7 +5,7 @@ from diffusion_policy_3d.scene_representations.perception_utils import (
     farthest_point_downsample,
     regional_farthest_point_downsample,
 )
-from diffusion_policy_3d.scene_representations.roi_selection import region_budgets
+from diffusion_policy_3d.scene_representations.roi_selection import ROI_SELECTIONS
 
 
 class GaussianCompose:
@@ -107,12 +107,12 @@ class PointCloudFPS:
 class RegionalFPS:
     """
     Farthest Point Sampling of every region's pool on its own, for fused_pcd_phased
-    (scene_representations/roi_selection.py): the regions the roi_selection mode samples in
-    each observation's phase, num_points split equally over them, a short region repeating its
-    points. Batching and random_start_point as in PointCloudFPS.
+    (scene_representations/roi_selection/): the points_per_region of the env's RoiSelection in
+    each observation's phase, a short region repeating its points. Batching and
+    random_start_point as in PointCloudFPS.
     """
-    def __init__(self, roi_selection, num_points=1024, random_start_point=True):
-        self.region_budgets = region_budgets(roi_selection, num_points)
+    def __init__(self, env_id, roi_selection_mode, num_points=1024, random_start_point=True):
+        self.points_per_region = ROI_SELECTIONS[env_id].points_per_region(roi_selection_mode, num_points)
         self.random_start_point = random_start_point
 
     def __call__(self, batch):
@@ -124,7 +124,7 @@ class RegionalFPS:
         sampled = regional_farthest_point_downsample(
             pools.reshape(B * T, R, P, channels),
             num_region_points.reshape(B * T, R),
-            self.region_budgets.to(pools.device)[phase.reshape(B * T)],
+            self.points_per_region.to(pools.device)[phase.reshape(B * T)],
             random_start_point=self.random_start_point,
         )
         obs['point_cloud'] = sampled.view(B, T, -1, channels)

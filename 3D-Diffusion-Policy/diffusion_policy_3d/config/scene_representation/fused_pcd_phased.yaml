@@ -1,32 +1,34 @@
-# Phased region-of-interest selection for the FMB insertion (scene_representations/roi_selection.py):
-# the gripper fingers, the piece and the region around its hole, each with its own stored
-# farthest-point pool of num_pool_points // 3. The mode picks the regions each phase of the task
-# samples; the regions, the phase rule and the hole margin live in roi_selection.py.
+# Region-of-interest selection (scene_representations/roi_selection/): the regions of the task's
+# RoiSelection (by env id), each with its own stored farthest-point pool of
+# num_pool_points // (number of regions). The regions, the phases and the phase rule live in the
+# task's RoiSelection.
 defaults:
   - fused_pcd
   - _self_
 
 name: fused_pcd_phased
 
-# phased: fingers + piece while grasping, piece + hole while inserting, fingers + piece after the
-# release; targeted: all three regions throughout. Acts only where num_points are sampled, so
-# both modes train on the same dataset.
-roi_selection: phased
+# phased_roi_selection: the active regions of the current phase; static_roi_selection: all
+# regions throughout. Acts only where num_points are sampled, so both modes train on the same
+# dataset.
+roi_selection_mode: phased_roi_selection
 
 dataset:
   region_pools: true
 
 obs_wrapper_builder:
   _target_: diffusion_policy_3d.env_runner.maniskill_env_obs_wrapper_builder.phased_roi_pcd
-  roi_selection: ${scene_representation.roi_selection}
+  roi_selection_mode: ${scene_representation.roi_selection_mode}
 
 train_data_augmentations:
   - _target_: diffusion_policy_3d.dataset.data_augmentations.RegionalFPS
-    roi_selection: ${scene_representation.roi_selection}
+    env_id: ${task.env_id}
+    roi_selection_mode: ${scene_representation.roi_selection_mode}
     num_points: ${scene_representation.params.num_points}
     random_start_point: true   # a different subset of the same pool in every epoch
 val_data_augmentations:
   - _target_: diffusion_policy_3d.dataset.data_augmentations.RegionalFPS
-    roi_selection: ${scene_representation.roi_selection}
+    env_id: ${task.env_id}
+    roi_selection_mode: ${scene_representation.roi_selection_mode}
     num_points: ${scene_representation.params.num_points}
     random_start_point: false  # one fixed subset, so the val loss stays comparable

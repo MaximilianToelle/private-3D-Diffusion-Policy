@@ -89,12 +89,14 @@ def backproject_to_world(
 GL_TO_CV_AXES = (1.0, -1.0, -1.0)  # OpenGL camera axes (x right, y up, z back) -> OpenCV (x right, y down, z forward)
 
 
-def fuse_cameras_with_normals(depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv):
+def fuse_cameras_with_normals(depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv, pixel_masks=None):
     """Backproject several cameras into one world-frame cloud. Per camera: depth (H, W) in meters,
     0 invalid; the renderer's unit surface normal (H, W, 3) in the OpenGL camera frame, as
     ManiSkill's normal texture delivers it; segmentation (H, W); intrinsic (3, 3) and
-    cam2world_cv (4, 4). Returns points (P, 3), unit normals (P, 3) and labels (P,) of all
-    valid pixels."""
+    cam2world_cv (4, 4); optionally pixel_mask (H, W), the pixels to backproject. Returns points
+    (P, 3), unit normals (P, 3) and labels (P,) of all valid (and masked) pixels."""
+    if pixel_masks is not None:
+        depths_m = [torch.where(pixel_mask, depth_m, 0.0) for depth_m, pixel_mask in zip(depths_m, pixel_masks)]
     points, normals, labels = [], [], []
     for depth_m, normal_gl, segmentation, intrinsic, cam2world_cv in zip(depths_m, normals_gl, segmentations, intrinsics, cam2worlds_cv):
         camera_points, camera_labels = backproject_to_world(depth_m, intrinsic, cam2world_cv, segmentation)
@@ -176,20 +178,20 @@ def farthest_point_downsample(points, num_points, lengths=None, random_start_poi
     return masked_gather(points, indices)
 
 
-def regional_farthest_point_downsample(pools, num_region_points, region_budgets, random_start_point=True):
+def regional_farthest_point_downsample(pools, num_region_points, points_per_region, random_start_point=True):
     """farthest_point_downsample of every region of a cloud on its own, the regions concatenated.
     pools (B, R, P, C) holds per cloud the stored pool of each of R regions, padded to P rows,
-    num_region_points (B, R) their real rows, region_budgets (B, R) the points each region
+    num_region_points (B, R) their real rows, points_per_region (B, R) the points each region
     contributes (0 for a region left out), summing to the same total for every cloud. A region
     with fewer points than its budget repeats them: DP3's encoder takes the max over the points,
     so a repeated point changes nothing. Returns (B, total, C)."""
     B, R, P, C = pools.shape
-    totals = region_budgets.sum(dim=1)
+    totals = points_per_region.sum(dim=1)
     assert (totals == totals[0]).all(), f"the region budgets sum to different totals {totals.unique().tolist()}"
-    assert ((num_region_points > 0) | (region_budgets == 0)).all(), "a region with a budget has no points"
+    assert ((num_region_points > 0) | (points_per_region == 0)).all(), "a region with a budget has no points"
     samples, in_budget = [], []
     for region in range(R):
-        budgets = region_budgets[:, region]
+        budgets = points_per_region[:, region]
         if budgets.max() == 0:
             continue
         # a region left out may be empty, where a random start point is undefined
