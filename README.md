@@ -82,7 +82,7 @@ Dataset classes and most wrappers have a `__main__` smoke test reporting shapes,
 statistics and throughput:
 
 ```bash
-python -m diffusion_policy_3d.dataset.maniskill_wrist_cam_pcd_memmap_dataset
+python -m diffusion_policy_3d.dataset.pcd_memmap_dataset
 ```
 
 ## Adding a baseline

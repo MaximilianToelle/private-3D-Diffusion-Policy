@@ -43,6 +43,7 @@ import wandb
 from diffusion_policy_3d.gym_util.video_recording_wrapper import SimpleVideoRecordingWrapper
 from diffusion_policy_3d.gym_util.multistep_wrapper import MultiStepWrapper
 from diffusion_policy_3d.env.maniskill.relative_ee_control_wrapper import RelativeEEControlWrapper
+from diffusion_policy_3d.env.maniskill.absolute_ee_control_wrapper import AbsoluteEEControlWrapper
 from diffusion_policy_3d.env.maniskill.attention_overlay_wrapper import AttentionOverlayWrapper
 from diffusion_policy_3d.env.maniskill.actor_pose_recording_wrapper import ActorPoseRecordingWrapper
 
@@ -236,12 +237,13 @@ class TrajectoryPlotCallback(EvalCallback):
 
     The plot set depends on `representation_space`:
       - abs_joint_pos:   phase-corridor + joint-position-over-time.
-      - relative_ee_pose: TCP-state-over-time.
+      - relative_ee_pose, abs_ee_pose: TCP-state-over-time.
     """
+    EE_CONTROL_WRAPPERS = {"relative_ee_pose": RelativeEEControlWrapper, "abs_ee_pose": AbsoluteEEControlWrapper}
 
     def __init__(self, representation_space: str):
-        assert representation_space in ("abs_joint_pos", "relative_ee_pose"), \
-            f"representation_space must be 'abs_joint_pos' or 'relative_ee_pose', got '{representation_space}'"
+        assert representation_space in ("abs_joint_pos", "relative_ee_pose", "abs_ee_pose"), \
+            f"representation_space must be 'abs_joint_pos', 'relative_ee_pose' or 'abs_ee_pose', got '{representation_space}'"
         self.representation_space = representation_space
         self.current_predicted_actions: List = []
 
@@ -254,10 +256,10 @@ class TrajectoryPlotCallback(EvalCallback):
             self.current_predicted_actions.extend(action.cpu().numpy())
 
     def after_env_step(self, runner, *, obs, action, reward, done, info, policy, env):
-        if self.representation_space == "relative_ee_pose":
-            # RelativeEEControlWrapper stores the absolute TCP actions it actually issued.
-            # (n_action_steps, 7) -> [x,y,z, euler_x,euler_y,euler_z, gripper]
-            last_env_actions = _find_wrapper(env, RelativeEEControlWrapper).last_env_actions
+        if self.representation_space in self.EE_CONTROL_WRAPPERS:
+            # the wrapper stores the absolute TCP actions it actually issued,
+            # (n_action_steps, 8) [x, y, z, qw, qx, qy, qz, gripper]
+            last_env_actions = _find_wrapper(env, self.EE_CONTROL_WRAPPERS[self.representation_space]).last_env_actions
             self.current_predicted_actions.extend(last_env_actions.cpu().numpy())
 
     def at_episode_end(self, runner, *, episode_idx, is_success, prefix, env, expert_trajectory, info):
@@ -293,7 +295,7 @@ class TrajectoryPlotCallback(EvalCallback):
             )
             cprint(f"Saved Joint Position plot to {joint_pos_path}", "cyan")
 
-        elif self.representation_space == "relative_ee_pose":
+        else:
             tcp_state_path = os.path.join(plot_dir, f"{prefix}_tcp_state_time.png")
             save_tcp_state_over_time_plot(
                 expert_trajectories,
@@ -402,9 +404,10 @@ class GraspDeviationCallback(EvalCallback):
                            about its z axis by a multiple of its shape's symmetry period looks
                            the same, so the demonstration's tcp pose rotated so about the piece's
                            start pose grips equivalent faces; the error is to the nearest of
-                           these tcp poses. The policy's tcp pose by forward kinematics of the joint
-                           positions MultiStepWrapper records every step, since callbacks read
-                           the env at action-chunk ends only
+                           these tcp poses. The policy's tcp pose from the proprio
+                           MultiStepWrapper records every step (by forward kinematics of the
+                           joint positions for abs_joint_pos), since callbacks read the env at
+                           action-chunk ends only
       grasp piece displacement
                            how far the gripper moves the piece while grasping it: translation and
                            rotation angle of the piece from its start pose to the step at which the
@@ -418,9 +421,9 @@ class GraspDeviationCallback(EvalCallback):
     gripper, and plots every rollout over the piece's start yaw, with the start yaws of the
     training episodes as ticks.
 
-    Requires the joint positions as proprio (abs_joint_pos), ActorPoseRecordingWrapper and a
-    dataset whose expert trajectory holds tcp_pose, gripper_action and actor_poses
-    (WristCamPCDMemmapManiskillDataset).
+    Requires abs_joint_pos or abs_ee_pose (the finger joint positions are the proprio's dims 7 and
+    8 in both), ActorPoseRecordingWrapper and a dataset whose expert trajectory holds tcp_pose,
+    gripper_action and actor_poses (PointCloudMemmapDataset).
     """
 
     PANELS = [[('grasp_position_error_mm', 'grasp pose error: position [mm]'),
@@ -436,7 +439,8 @@ class GraspDeviationCallback(EvalCallback):
         self.gripper = GripperEvents()
 
     def at_run_start(self, runner, policy):
-        assert runner.representation_space == "abs_joint_pos", "the grasp pose error needs the joint positions as proprio"
+        assert runner.representation_space in ("abs_joint_pos", "abs_ee_pose"), \
+            "the grasp pose error needs the joint positions or the absolute tcp pose as proprio"
 
     def before_episode_start_after_env_reset(self, runner, *, episode_idx, init_state, expert_trajectory):
         self.demonstration = expert_trajectory
@@ -463,9 +467,11 @@ class GraspDeviationCallback(EvalCallback):
     def after_env_step(self, runner, *, obs, action, reward, done, info, policy, env):
         steps_since_close = self.gripper.chunk_executed(env)
         if steps_since_close is not None:
-            joint_positions = _find_wrapper(env, MultiStepWrapper).traj_agent_proprio  # [i]: before the i-th action
-            self.close_step = len(joint_positions) - 1 - steps_since_close
-            self.tcp_at_close = _tcp_pose(env, joint_positions[self.close_step].cpu().numpy())
+            agent_proprios = _find_wrapper(env, MultiStepWrapper).traj_agent_proprio  # [i]: before the i-th action
+            self.close_step = len(agent_proprios) - 1 - steps_since_close
+            proprio_at_close = agent_proprios[self.close_step].cpu().numpy()
+            self.tcp_at_close = (_tcp_pose(env, proprio_at_close) if runner.representation_space == "abs_joint_pos"
+                                 else _pose_matrix(proprio_at_close[:7]))
 
     def at_episode_end(self, runner, *, episode_idx, is_success, prefix, env, expert_trajectory, info):
         rollout = dict(start_yaw=self.start_yaw, is_success=is_success, closed=self.close_step is not None)

@@ -62,7 +62,7 @@ dataset:
   percentile_histogram_num_bins: ${eval:'2 ** 22'}
 
 # GPU augmentations from dataset/data_augmentations.py, chained in sequence; none needed:
-# WristCamGSMemmapManiskillDataset does the active+high-opacity filter and the downsampling to
+# GaussianMemmapDataset does the active+high-opacity filter and the downsampling to
 # num_gaussians on the cpu.
 train_data_augmentations: []
 val_data_augmentations: []

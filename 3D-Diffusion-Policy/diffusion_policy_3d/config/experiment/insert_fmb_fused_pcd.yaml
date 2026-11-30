@@ -1,7 +1,7 @@
 # @package _global_
 # (an experiment sets keys at the top level of the config, like base.yaml)
-# DP3 on the point cloud fused from all cameras, inserting an FMB piece into its peg board; the
-# rest as in lift_fmb_fused_pcd. Launch with the piece and, for another variant, the scene
+# DP3 on the point cloud fused from all cameras, inserting an FMB piece into its peg board, with
+# absolute tcp poses as proprio and actions (abs_ee_pose); the rest as in lift_fmb_fused_pcd. Launch with the piece and, for another variant, the scene
 # representation (fused_pcd_phased takes the mode phased or targeted):
 #   python train.py --config-name=experiment/insert_fmb_fused_pcd task.piece=hexagon_large_h100 [scene_representation=fused_pcd_sparse]
 #   python train.py --config-name=experiment/insert_fmb_fused_pcd task.piece=hexagon_medium_h100 scene_representation=fused_pcd_phased [scene_representation.roi_selection=targeted]
@@ -11,6 +11,9 @@ defaults:
   - _self_
 
 name: insert_fmb_fused_pcd
+
+policy:
+  representation_space: abs_ee_pose
 
 data:
   # per piece and scene representation, a directory of datasets, one per recording

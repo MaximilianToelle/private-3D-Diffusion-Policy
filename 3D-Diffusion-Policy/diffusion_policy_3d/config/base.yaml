@@ -43,13 +43,13 @@ dataset: ${merge:${data},${scene_representation.dataset}}
 proprio_shape_meta:
   agent_proprio:
     shape:
-      - ${eval:'{"relative_ee_pose":11,"abs_joint_pos":9}["${policy.representation_space}"]'}
+      - ${eval:'{"relative_ee_pose":11,"abs_ee_pose":11,"abs_joint_pos":9}["${policy.representation_space}"]'}
     type: low_dim
 shape_meta:
   obs: ${merge:${proprio_shape_meta},${scene_representation.shape_meta}}
   action:
     shape:
-      - ${eval:'{"relative_ee_pose":10,"abs_joint_pos":8}["${policy.representation_space}"]'}
+      - ${eval:'{"relative_ee_pose":10,"abs_ee_pose":10,"abs_joint_pos":8}["${policy.representation_space}"]'}
 
 env_runner:
   _target_: diffusion_policy_3d.env_runner.maniskill_runner.ManiSkillRunner

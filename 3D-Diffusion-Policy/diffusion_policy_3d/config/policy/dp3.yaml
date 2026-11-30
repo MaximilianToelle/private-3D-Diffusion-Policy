@@ -4,8 +4,9 @@ defaults:
   - _self_
 
 # The frame of the policy's proprio, actions and scene: abs_joint_pos (joint positions, scene in
-# the robot base frame) | relative_ee_pose (tcp pose relative to the current tcp, scene in the
-# current tcp frame). The point-cloud observation wrappers support abs_joint_pos only.
+# the robot base frame) | abs_ee_pose (tcp pose in the robot base frame, rotation as rot6d, scene
+# in the robot base frame) | relative_ee_pose (tcp pose relative to the current tcp, scene in the
+# current tcp frame). The point-cloud observation wrappers support abs_joint_pos and abs_ee_pose.
 representation_space: abs_joint_pos
 
 network:

@@ -20,8 +20,9 @@ shape_meta:
 obs_key_aliases: {}
 
 dataset:
-  _target_: diffusion_policy_3d.dataset.maniskill_wrist_cam_pcd_memmap_dataset.WristCamPCDMemmapManiskillDataset
+  _target_: diffusion_policy_3d.dataset.pcd_memmap_dataset.PointCloudMemmapDataset
   point_normals: ${scene_representation.point_normals}
+  representation_space: ${policy.representation_space}
 
 # Builds the perception wrappers of the evaluation env; the env_runner injects base_env and device.
 obs_wrapper_builder:

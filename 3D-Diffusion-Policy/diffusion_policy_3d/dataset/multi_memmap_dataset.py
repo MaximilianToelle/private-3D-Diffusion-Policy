@@ -36,6 +36,10 @@ from diffusion_policy_3d.common.sampler import (
 from diffusion_policy_3d.dataset.base_dataset import BaseDataset
 
 META_FILENAME = 'meta.json'
+# [m] lower (closed) and upper (open) limit of both FR3 finger joints, in every robot URDF. The
+# datasets scale the proprio's two finger joint positions over these limits instead of the data's
+# range: -1 is always closed, whatever the object, and every possible position lies in [-1, 1].
+FINGER_JOINT_LIMITS = (0.0, 0.04)
 
 
 class MemmapDatasetWriter:

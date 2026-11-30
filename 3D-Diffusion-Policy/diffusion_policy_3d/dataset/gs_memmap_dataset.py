@@ -1,12 +1,10 @@
-"""Gsplat DP3 dataset over the memmap dataset format -- the 1:1 sibling of
-maniskill_wrist_cam_gs_zarr_dataset.py, loading the dataset(s) written by
-scripts/dataset/conversion/convert_wrist_cam_gsworld_to_gsplat_dp3_memmap.py (or repacked
-from a zarr by repack_zarr_dataset_to_memmap.py).
+"""Dataset of the Gaussian-splat scene representation (gsplat DP3), over the memmap dataset format.
 
-Identical logic, only the storage layer changed: MultiMemmapDataset opens read-only
-np.memmaps instead of zarr-backed replay buffers, so a handful of torch.from_numpy calls
-copy/cast first (a memmap slice is a read-only view, which torch must not wrap directly);
-every copy replaces one that .float() or default collate made anyway.
+Loads the dataset(s) written by scripts/dataset/conversion/convert_wrist_cam_gsworld_to_gsplat_dp3_memmap.py
+(or repacked from a zarr by repack_zarr_dataset_to_memmap.py). MultiMemmapDataset opens read-only
+np.memmaps, so a handful of torch.from_numpy calls copy/cast first (a memmap slice is a read-only
+view, which torch must not wrap directly); every copy replaces one that .float() or default
+collate made anyway.
 """
 
 import os
@@ -19,11 +17,11 @@ from diffusion_policy_3d.common.sampler import SequenceSampler
 from diffusion_policy_3d.common.streaming_stats import StreamingPercentileHistogram
 from diffusion_policy_3d.model.common.normalizer import LinearNormalizer, SingleFieldLinearNormalizer, PerTimestepLinearNormalizer
 from diffusion_policy_3d.dataset.base_dataset import BaseDataset
-from diffusion_policy_3d.dataset.multi_memmap_dataset import MultiMemmapDataset
+from diffusion_policy_3d.dataset.multi_memmap_dataset import FINGER_JOINT_LIMITS, MultiMemmapDataset
 from diffusion_policy_3d.common.transform_utils import pose7_to_mat_np, mat_to_pose9d_np
 
 
-class WristCamGSMemmapManiskillDataset(MultiMemmapDataset):
+class GaussianMemmapDataset(MultiMemmapDataset):
     def __init__(
         self,
         dataset_path,
@@ -293,11 +291,14 @@ class WristCamGSMemmapManiskillDataset(MultiMemmapDataset):
             )
 
         # --- Actions and Agent Proprioception: per-DOF min/max (individual physical
-        # ranges), gripper dims already in [-1, 1] -> identity ---
+        # ranges), the gripper command already in [-1, 1] -> identity; the proprio's finger
+        # joint positions over their joint limits (FINGER_JOINT_LIMITS) ---
         normalizer['action'] = SingleFieldLinearNormalizer.create_per_dof_min_max(
-            stats['action']['min'], stats['action']['max'], num_identity_dims=1)
+            stats['action']['min'], stats['action']['max'], identity_dims=[-1])
+        proprio_min, proprio_max = stats['agent_proprio']['min'].clone(), stats['agent_proprio']['max'].clone()
+        proprio_min[-2:], proprio_max[-2:] = FINGER_JOINT_LIMITS
         normalizer['agent_proprio'] = SingleFieldLinearNormalizer.create_per_dof_min_max(
-            stats['agent_proprio']['min'], stats['agent_proprio']['max'], num_identity_dims=2)
+            proprio_min, proprio_max, identity_dims=[])
 
         normalizer.to(torch.float32)
         return normalizer
@@ -337,8 +338,9 @@ class WristCamGSMemmapManiskillDataset(MultiMemmapDataset):
         # =====================================================================
         # Phase 1: Stream every train window through the percentile histograms
         # =====================================================================
-        # NOTE: we do not need to normalize rotations and gripper state but only positions,
-        # so every histogram covers the 3 position dims of its timesteps (slot = t * 3 + d).
+        # NOTE: the rot6d entries (unit columns) and the gripper command are already in [-1, 1]
+        # and stay unscaled, the proprio's finger joint positions are scaled over their joint
+        # limits, so every histogram covers the 3 position dims of its timesteps (slot = t * 3 + d).
         def make_histogram(num_timesteps):
             return StreamingPercentileHistogram(
                 num_slots=num_timesteps * 3,
@@ -392,11 +394,13 @@ class WristCamGSMemmapManiskillDataset(MultiMemmapDataset):
             return (histogram.percentile(lower_percentile).view(num_timesteps, 3),
                     histogram.percentile(upper_percentile).view(num_timesteps, 3))
 
-        # --- agent_proprio (non-position dims stay at p02=-1/p98=+1: identity + clamp) ---
+        # --- agent_proprio (the rot6d dims stay at p02=-1/p98=+1: identity + clamp; the
+        # finger joint positions over their joint limits) ---
         p02_agent_proprio = torch.full((T_obs, D_agent_proprio), -1.0)
         p98_agent_proprio = torch.full((T_obs, D_agent_proprio), 1.0)
         p02_agent_proprio[:, :3], p98_agent_proprio[:, :3] = percentile_tensors(
             agent_proprio_histogram, T_obs)
+        p02_agent_proprio[:, -2:], p98_agent_proprio[:, -2:] = FINGER_JOINT_LIMITS
 
         normalizer['agent_proprio'] = PerTimestepLinearNormalizer.create_clamped_percentile_normalizer(
             p02=p02_agent_proprio, p98=p98_agent_proprio,

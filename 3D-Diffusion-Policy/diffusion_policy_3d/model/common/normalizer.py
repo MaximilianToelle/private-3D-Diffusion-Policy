@@ -192,15 +192,14 @@ class SingleFieldLinearNormalizer(DictOfTensorMixin):
             input_stats_dict=input_stats_dict)
 
     @classmethod
-    def create_per_dof_min_max(cls, values_min, values_max, num_identity_dims):
+    def create_per_dof_min_max(cls, values_min, values_max, identity_dims):
         """Per-DOF min/max normalizer for action/proprio, shared by every baseline: each DOF
-        has its own physical range. The last num_identity_dims dims (gripper, already in
-        [-1, 1]) get identity normalization."""
-        assert num_identity_dims >= 1, "num_identity_dims=0 would slice [-0:] = ALL dims"
+        has its own physical range. The dims at identity_dims (indices, e.g. the gripper
+        command or the rot6d entries, already in [-1, 1]) get identity normalization."""
         values_min = values_min.clone()
         values_max = values_max.clone()
-        values_min[-num_identity_dims:] = -1.0
-        values_max[-num_identity_dims:] = 1.0
+        values_min[list(identity_dims)] = -1.0
+        values_max[list(identity_dims)] = 1.0
 
         scale = torch.clamp(values_max - values_min, min=1e-4) / 2.0
         offset = -(values_max + values_min) / 2.0 / scale

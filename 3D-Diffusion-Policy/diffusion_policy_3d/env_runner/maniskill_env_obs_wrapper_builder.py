@@ -154,8 +154,8 @@ def fused_pcd(
     and the moving actors the datasets were converted with. video_cam_name only picks the camera
     of the evaluation videos.
     """
-    assert representation_space == "abs_joint_pos", (
-        f"the fused point cloud supports abs_joint_pos only, got '{representation_space}'")
+    assert representation_space in ("abs_joint_pos", "abs_ee_pose"), (
+        f"the fused point cloud lies in the robot base frame, so it supports abs_joint_pos and abs_ee_pose only, got '{representation_space}'")
     assert base_env.unwrapped.obs_mode == "state_dict", (
         "the fused point-cloud wrapper renders the cameras itself, so ManiSkill must not render in "
         f"its step (obs_mode state_dict), got '{base_env.unwrapped.obs_mode}'")
@@ -197,8 +197,8 @@ def phased_roi_pcd(
     the hole margin the datasets were converted with against roi_selection.HOLE_MARGIN), sampled
     by the roi_selection mode. video_cam_name only picks the camera of the evaluation videos.
     """
-    assert representation_space == "abs_joint_pos", (
-        f"the phased point cloud supports abs_joint_pos only, got '{representation_space}'")
+    assert representation_space in ("abs_joint_pos", "abs_ee_pose"), (
+        f"the phased point cloud lies in the robot base frame, so it supports abs_joint_pos and abs_ee_pose only, got '{representation_space}'")
     assert base_env.unwrapped.obs_mode == "state_dict", (
         "the phased point-cloud wrapper renders the cameras itself, so ManiSkill must not render in "
         f"its step (obs_mode state_dict), got '{base_env.unwrapped.obs_mode}'")

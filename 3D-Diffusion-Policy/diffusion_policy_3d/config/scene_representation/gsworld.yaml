@@ -8,7 +8,7 @@ name: gsworld
 params: {}   # no converter stamp: the dataset checks min_opacity against its own attrs
 
 dataset:
-  _target_: diffusion_policy_3d.dataset.maniskill_wrist_cam_gs_memmap_dataset.WristCamGSMemmapManiskillDataset
+  _target_: diffusion_policy_3d.dataset.gs_memmap_dataset.GaussianMemmapDataset
 
 # Builds the perception wrappers of the evaluation env; the env_runner injects base_env and device.
 obs_wrapper_builder:

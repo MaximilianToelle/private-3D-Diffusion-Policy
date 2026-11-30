@@ -67,7 +67,6 @@ def evaluate_action_mse(checkpoint_path: str, dataset_path: str,
         cfg.data.dataset_path = dataset_path
     dataset: BaseDataset = hydra.utils.instantiate(cfg.dataset)
     assert isinstance(dataset, BaseDataset)
-    normalizer = dataset.get_normalizer()
     cprint(f"Dataset loaded: {len(dataset)} samples from {cfg.data.dataset_path}", "cyan")
     cprint(f"Training episodes: {np.nonzero(dataset.global_train_mask)[0].tolist()}", "cyan")
 
@@ -83,8 +82,7 @@ def evaluate_action_mse(checkpoint_path: str, dataset_path: str,
     policy = workspace.model
     if cfg.training.use_ema and workspace.ema_model is not None:
         policy = workspace.ema_model
-    policy.set_normalizer(normalizer)
-    policy.to(device)
+    policy.to(device)   # keeps the normalizer it was trained with, restored from the checkpoint
     policy.eval()
     cprint(f"Policy loaded (EMA={cfg.training.use_ema}, epoch={workspace.epoch}, "
            f"global_step={workspace.global_step})", "cyan")

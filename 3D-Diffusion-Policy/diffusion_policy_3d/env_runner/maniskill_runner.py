@@ -39,6 +39,7 @@ from diffusion_policy_3d.dataset.multi_memmap_dataset import discover_dataset_pa
 from diffusion_policy_3d.env_runner.base_runner import BaseRunner
 from diffusion_policy_3d.env_runner.maniskill_callbacks import EvalCallback
 from diffusion_policy_3d.env.maniskill.relative_ee_control_wrapper import RelativeEEControlWrapper
+from diffusion_policy_3d.env.maniskill.absolute_ee_control_wrapper import AbsoluteEEControlWrapper
 from diffusion_policy_3d.env.maniskill.attention_overlay_wrapper import AttentionOverlayWrapper
 from diffusion_policy_3d.env.maniskill.actor_pose_recording_wrapper import ActorPoseRecordingWrapper
 from diffusion_policy_3d.gym_util.multistep_wrapper import MultiStepWrapper
@@ -49,8 +50,8 @@ from termcolor import cprint
 # Canonical set of representations the pipeline supports. The runner is the
 # single entry point where `representation_space` fans out (control_mode, the RelativeEE
 # wrapper, and the obs-wrapper builder), so it validates the value once, up front.
-# "abs_ee_pose": absolute pd_ee_pos_quat targets straight from the policy (mindmap
-# baseline predicts absolute keyposes) -- no RelativeEEControlWrapper.
+# "abs_ee_pose": absolute tcp poses in the robot base frame with rot6d rotations, turned into
+# pd_ee_pos_quat targets by AbsoluteEEControlWrapper.
 REPRESENTATION_SPACES = ("relative_ee_pose", "abs_joint_pos", "abs_ee_pose")
 
 
@@ -158,6 +159,8 @@ class ManiSkillRunner(BaseRunner):
             )
             if self.representation_space == "relative_ee_pose":
                 env = RelativeEEControlWrapper(env) # requires MultiStepWrapper underneath
+            elif self.representation_space == "abs_ee_pose":
+                env = AbsoluteEEControlWrapper(env) # requires MultiStepWrapper underneath
             self.envs[key] = env
         return self.envs[key]
 

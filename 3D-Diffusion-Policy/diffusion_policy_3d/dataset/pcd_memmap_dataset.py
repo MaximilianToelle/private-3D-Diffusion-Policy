@@ -1,9 +1,10 @@
-"""Dataset of the point-cloud baselines, over the memmap dataset format.
+"""Dataset of every point-cloud scene representation, over the memmap dataset format.
 
 Loads the memmap dataset(s) written by scripts/dataset/conversion/convert_to_single_step_pcd_memmap.py
-(the current frame's cloud, single_step_pcd) or convert_to_spatial_memory_pcd_memmap.py (the
-cloud accumulated over the episode by the shared SpatialMemoryPcdSceneMapper, spatial_memory_pcd).
-Both store per frame a farthest-point pool of the representation, padded to the pool size and
+(the current frame's cloud, single_step_pcd), convert_to_spatial_memory_pcd_memmap.py (the
+cloud accumulated over the episode by the shared SpatialMemoryPcdSceneMapper, spatial_memory_pcd)
+or convert_to_fused_pcd_memmap.py (the cloud fused from all cameras, fused_pcd_dense, _sparse and
+_phased). All store per frame a farthest-point pool of the representation, padded to the pool size and
 accompanied by num_valid_points, plus the proprio and action keys shared with the other
 converters. Several converted datasets are pooled through MultiMemmapDataset, since conversion
 runs as a job array producing one dataset per recording.
@@ -19,8 +20,14 @@ With region_pools (fused_pcd_phased) the pool is stored per region, (T, R, P, 3)
 num_region_points (T, R) instead of num_valid_points, plus the phase of every step; the
 RegionalFPS augmentation samples it.
 
-Plain DP3 on abs_joint_pos only -- the pcd obs-wrapper builders reject
-relative_ee_pose (RelativeEEControlWrapper only transforms gs_* keys).
+The policy's proprio and actions (representation_space), the cloud always in the robot base frame:
+    abs_joint_pos  proprio (9)  joint positions, 7 arm + 2 fingers
+                   action  (8)  7 arm joint-position targets + gripper command
+    abs_ee_pose    proprio (11) tcp position, tcp rotation as rot6d, 2 finger joint positions
+                   action  (10) commanded tcp position, its rotation as rot6d, gripper command
+rot6d holds the first two columns of the rotation matrix (Zhou et al. 2019), from the stored
+quaternions. relative_ee_pose is rejected by the pcd obs-wrapper builders (RelativeEEControlWrapper
+only transforms gs_* keys).
 """
 
 import copy
@@ -29,12 +36,20 @@ from typing import Dict
 import numpy as np
 import torch
 
+from diffusion_policy_3d.common.transform_utils import mat_to_pose9d_np, pose7_to_mat_np
 from diffusion_policy_3d.dataset.base_dataset import BaseDataset
-from diffusion_policy_3d.dataset.multi_memmap_dataset import MultiMemmapDataset
+from diffusion_policy_3d.dataset.multi_memmap_dataset import FINGER_JOINT_LIMITS, MultiMemmapDataset
 from diffusion_policy_3d.model.common.normalizer import LinearNormalizer, SingleFieldLinearNormalizer
 
+ROT6D_DIMS = list(range(3, 9))  # in the abs_ee_pose proprio and action
 
-class WristCamPCDMemmapManiskillDataset(MultiMemmapDataset):
+
+def pose7_to_pose9(pose7):
+    """[x, y, z, qw, qx, qy, qz] -> [x, y, z, rot6d]. Shape: (..., 7) -> (..., 9)."""
+    return mat_to_pose9d_np(pose7_to_mat_np(pose7))
+
+
+class PointCloudMemmapDataset(MultiMemmapDataset):
     def __init__(self,
             dataset_path,
             horizon=1,
@@ -47,10 +62,14 @@ class WristCamPCDMemmapManiskillDataset(MultiMemmapDataset):
             held_out_dataset_path=None,
             point_normals=False,
             region_pools=False,
+            representation_space="abs_joint_pos",
             ):
         """point_normals: every point also carries its unit surface normal as three more
         channels, from the point_normal array of the fused_pcd datasets. region_pools: the
-        datasets store a pool per region and the phase of every step (fused_pcd_phased)."""
+        datasets store a pool per region and the phase of every step (fused_pcd_phased).
+        representation_space: abs_joint_pos | abs_ee_pose, the policy's proprio and actions."""
+        assert representation_space in ("abs_joint_pos", "abs_ee_pose"), representation_space
+        self.representation_space = representation_space
         self.point_normals = point_normals
         self.region_pools = region_pools
         # the real rows of each stored pool
@@ -87,16 +106,35 @@ class WristCamPCDMemmapManiskillDataset(MultiMemmapDataset):
                 f"  {self.dataset_paths[0]}: {self.scene_representation}\n  {path}: "
                 f"{attrs['scene_representation']}")
 
+    def _low_dim_keys(self):
+        """The stored arrays the proprio and actions are made of."""
+        if self.representation_space == 'abs_joint_pos':
+            return ['joint_pos_proprio', 'joint_pos_action']
+        return ['joint_pos_proprio', 'tcp_pose_proprio', 'tcp_pose_action']
+
+    def _agent_proprio(self, stored):
+        """The policy's proprio from the stored arrays (_low_dim_keys) of some steps."""
+        if self.representation_space == 'abs_joint_pos':
+            return stored['joint_pos_proprio']
+        return np.concatenate([pose7_to_pose9(stored['tcp_pose_proprio']), stored['joint_pos_proprio'][..., -2:]], axis=-1)
+
+    def _action(self, stored):
+        """The policy's action from the stored arrays (_low_dim_keys) of some steps."""
+        if self.representation_space == 'abs_joint_pos':
+            return stored['joint_pos_action']
+        return np.concatenate([pose7_to_pose9(stored['tcp_pose_action'][..., :7]), stored['tcp_pose_action'][..., 7:]], axis=-1)
+
     def _sampler_keys(self):
-        return (['point_cloud', self.pool_size_key, 'joint_pos_proprio', 'joint_pos_action']
+        return (['point_cloud', self.pool_size_key] + self._low_dim_keys()
                 + (['point_normal'] if self.point_normals else []) + (['phase'] if self.region_pools else [])
                 + self.actor_keys)
 
     def get_episode_init_data(self, global_episode_idx):
         """Init state + expert trajectory of one episode, used by the env runner to
         reproduce dataset initial conditions for rollouts. The expert trajectory holds per step
-        the joint positions (agent_proprio), the tcp pose, the gripper action and every moving
-        actor's pose."""
+        the proprio as the obs wrapper records it (agent_proprio: the joint positions, or for
+        abs_ee_pose the tcp pose as [x, y, z, qw, qx, qy, qz] and the two finger joint positions),
+        the tcp pose, the gripper action and every moving actor's pose."""
         replay_buffer, start_idx, end_idx = self._episode_frame_range(global_episode_idx)
 
         # np.array copies, since indexing a memmap returns read-only views of the file
@@ -104,9 +142,12 @@ class WristCamPCDMemmapManiskillDataset(MultiMemmapDataset):
             'actor_poses': {k: np.array(replay_buffer[k][start_idx]) for k in self.actor_keys},
             'agent_pos': np.array(replay_buffer['joint_pos_proprio'][start_idx]),
         }
+        joint_positions = np.array(replay_buffer['joint_pos_proprio'][start_idx:end_idx])
+        tcp_poses = np.array(replay_buffer['tcp_pose_proprio'][start_idx:end_idx])
         expert_trajectory = {
-            'agent_proprio': np.array(replay_buffer['joint_pos_proprio'][start_idx:end_idx]),
-            'tcp_pose': np.array(replay_buffer['tcp_pose_proprio'][start_idx:end_idx]),
+            'agent_proprio': joint_positions if self.representation_space == 'abs_joint_pos'
+                             else np.concatenate([tcp_poses, joint_positions[:, -2:]], axis=-1),
+            'tcp_pose': tcp_poses,
             'gripper_action': np.array(replay_buffer['joint_pos_action'][start_idx:end_idx, -1]),
             'actor_poses': {k: np.array(replay_buffer[k][start_idx:end_idx]) for k in self.actor_keys},
         }
@@ -114,9 +155,9 @@ class WristCamPCDMemmapManiskillDataset(MultiMemmapDataset):
 
     def get_normalizer(self, **kwargs):
         """Stats over TRAIN episodes only: aspect-ratio-preserving center/radius scaling
-        for the point cloud, per-DOF min/max for action/proprio with the gripper dims
-        (already in [-1, 1]) forced to identity -- same conventions as the gsplat
-        dataset's abs_joint_pos normalizer."""
+        for the point cloud, per-DOF min/max for action and proprio. Identity for the dims
+        already in [-1, 1]: the gripper command and the rot6d entries (unit columns). The
+        proprio's finger joint positions are scaled over their joint limits (FINGER_JOINT_LIMITS)."""
         # Expand each buffer's per-episode train flag to a per-frame one by repeating each flag
         # over the length of its episode. Actions and proprio are small, so the train frames of
         # all buffers are concatenated and the stats computed over them at once.
@@ -127,8 +168,9 @@ class WristCamPCDMemmapManiskillDataset(MultiMemmapDataset):
             episode_ends = replay_buffer.episode_ends[:]
             frame_mask = np.repeat(train_mask, np.diff(episode_ends, prepend=0))
             per_buffer_frame_indices.append(np.flatnonzero(frame_mask))
-            actions.append(replay_buffer['joint_pos_action'][frame_mask])
-            agent_proprios.append(replay_buffer['joint_pos_proprio'][frame_mask])
+            stored = {key: replay_buffer[key][frame_mask] for key in self._low_dim_keys()}
+            actions.append(self._action(stored))
+            agent_proprios.append(self._agent_proprio(stored))
 
         action = torch.from_numpy(np.concatenate(actions))
         agent_proprio = torch.from_numpy(np.concatenate(agent_proprios))
@@ -153,11 +195,14 @@ class WristCamPCDMemmapManiskillDataset(MultiMemmapDataset):
                                   for key, value in normal_stats.items()})
 
         # --- Actions and agent proprioception: per-DOF min/max (individual physical
-        # ranges), gripper dims already in [-1, 1] -> identity ---
+        # ranges), the dims already in [-1, 1] -> identity ---
+        rot6d_dims = ROT6D_DIMS if self.representation_space == 'abs_ee_pose' else []
         normalizer['action'] = SingleFieldLinearNormalizer.create_per_dof_min_max(
-            action.min(dim=0)[0], action.max(dim=0)[0], num_identity_dims=1)
+            action.min(dim=0)[0], action.max(dim=0)[0], identity_dims=rot6d_dims + [-1])
+        proprio_min, proprio_max = agent_proprio.min(dim=0)[0], agent_proprio.max(dim=0)[0]
+        proprio_min[-2:], proprio_max[-2:] = FINGER_JOINT_LIMITS
         normalizer['agent_proprio'] = SingleFieldLinearNormalizer.create_per_dof_min_max(
-            agent_proprio.min(dim=0)[0], agent_proprio.max(dim=0)[0], num_identity_dims=2)
+            proprio_min, proprio_max, identity_dims=rot6d_dims)
 
         normalizer.to(torch.float32)
         return normalizer
@@ -210,9 +255,9 @@ class WristCamPCDMemmapManiskillDataset(MultiMemmapDataset):
                     + ([sample['point_normal'][:self.n_obs_steps]] if self.point_normals else []), axis=-1)),
                 self.pool_size_key: torch.from_numpy(sample[self.pool_size_key][:self.n_obs_steps].astype(np.int64)),
                 **({'phase': torch.from_numpy(sample['phase'][:self.n_obs_steps].astype(np.int64))} if self.region_pools else {}),
-                'agent_proprio': torch.from_numpy(sample['joint_pos_proprio'][:self.n_obs_steps].astype(np.float32)),
+                'agent_proprio': torch.from_numpy(self._agent_proprio(sample)[:self.n_obs_steps].astype(np.float32)),
             },
-            'action': torch.from_numpy(sample['joint_pos_action'].astype(np.float32)),
+            'action': torch.from_numpy(self._action(sample).astype(np.float32)),
             # only used for reproducing rollout init states, not for learning
             'actor_poses': {k: torch.from_numpy(sample[k].copy()) for k in self.actor_keys},
         }
@@ -235,7 +280,7 @@ if __name__ == "__main__":
     register_config_resolvers()
 
     # Smoke test on any point-cloud experiment, e.g.
-    #   python -m diffusion_policy_3d.dataset.maniskill_wrist_cam_pcd_memmap_dataset \
+    #   python -m diffusion_policy_3d.dataset.pcd_memmap_dataset \
     #       --config-name experiment/stack_single_step_pcd
     @hydra.main(
         version_base=None,
