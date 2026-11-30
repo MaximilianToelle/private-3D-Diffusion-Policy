@@ -132,7 +132,7 @@ class EvalCallback:
 # ---------------------------------------------------------------------------
 class VideoSavingCallback(EvalCallback):
     """Consumes the frames captured by `SimpleVideoRecordingWrapper` and saves an mp4
-    per episode.
+    per episode, at half the rendered resolution.
 
     Producer/consumer split: the wrapper captures a frame on every
     step; this callback is the consumer that turns the buffer into
@@ -144,7 +144,7 @@ class VideoSavingCallback(EvalCallback):
     The wrapper captures one frame per control step, so playing the video at the control frequency
     shows it in real time. The Gaussian-attention colorbar legend is appended below the frames
     whenever a `GaussianAttentionPlotCallback` runs, the only case the frames are colored by
-    attention. Episode 0 of every run also goes to wandb as `video`, at half the resolution.
+    attention. The mp4 of episode 0 of every run also goes to wandb as `video`.
 
     Args:
         colormap: matplotlib colormap name for the legend.
@@ -158,7 +158,7 @@ class VideoSavingCallback(EvalCallback):
 
         video_dir = os.path.join(runner.output_dir, "eval_videos")
         os.makedirs(video_dir, exist_ok=True)
-        video_to_save = video.transpose(0, 2, 3, 1)  # (T, H, W, C)
+        video_to_save = video.transpose(0, 2, 3, 1)[:, ::2, ::2]  # (T, H / 2, W / 2, C)
         if any(isinstance(callback, GaussianAttentionPlotCallback) for callback in runner.callbacks):
             video_to_save = add_legend_to_video(video_to_save, colormap=self.colormap)
 
@@ -166,10 +166,10 @@ class VideoSavingCallback(EvalCallback):
         out_path = os.path.join(video_dir, f"{prefix}_ep_{episode_idx}_{suffix}.mp4")
         imageio.mimsave(out_path, video_to_save, fps=_find_env_attr(runner.env, "control_freq"), macro_block_size=1)
         cprint(f"Saved evaluation video to {out_path}", "cyan")
-        return video[:, :, ::2, ::2] if episode_idx == 0 else None
+        return out_path if episode_idx == 0 else None
 
     def at_run_end(self, runner, *, prefix, log_data, records):
-        log_data['video'] = wandb.Video(records[0], fps=_find_env_attr(runner.env, "control_freq"), format="mp4")
+        log_data['video'] = wandb.Video(records[0], format="mp4")
 
 
 # ---------------------------------------------------------------------------
