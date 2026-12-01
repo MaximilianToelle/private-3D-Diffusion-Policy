@@ -38,8 +38,8 @@ breaks there.
 
 ## Usage
 
-Everything runs in the `gsplat_policy` conda environment, except nvblox (`gsplat_policy_nvblox`)
-and DynaGSLAM (`gsplat_policy_dynagslam`).
+Everything runs in the pixi environment `dp3` of the main repository, except nvblox (`nvblox`) and
+DynaGSLAM (`dynagslam`).
 
 Train from this directory, with arguments experiment, run label, seed, GPU id and any Hydra
 overrides:
