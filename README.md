@@ -83,7 +83,7 @@ selected directly.
 | `scene_representations/point_sampling.py` | farthest point sampling of a cloud, of every region of a cloud, of the stored pools; `PointCloudFPS` and `RegionalFPS` sample a training batch |
 | `scene_representations/*_scene_mapper.py` | stateful mappers: spatial-memory point cloud, DynaGSLAM |
 | `dataset/*_memmap_dataset.py` | datasets reading the converted memmaps |
-| `dataset/data_augmentations.py` | training augmentations (`FlippedRegions`, `ShiftedPhaseSwitches`), their schedules, and `compose_batch_transforms` |
+| `dataset/data_augmentations.py` | training augmentations (`PlanarRigidTransform`, `FlippedRegions`, `ShiftedPhaseSwitches`), their schedules, and `compose_batch_transforms` |
 | `env/maniskill/observation_wrapper/` | rollout wrappers, one per representation |
 | `env_runner/` | `ManiSkillRunner`, the wrapper builders per representation, callbacks |
 

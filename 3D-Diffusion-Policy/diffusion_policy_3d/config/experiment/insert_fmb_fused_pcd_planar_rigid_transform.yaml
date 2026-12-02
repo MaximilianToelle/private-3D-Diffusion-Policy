@@ -1,0 +1,13 @@
+# @package _global_
+# insert_fmb_fused_pcd whose training samples are turned about the vertical axis through the tcp by
+# up to 10 deg and shifted by up to 2 cm along x and y (augmentation/planar_rigid_transform.yaml),
+# so that a start state no longer fixes the grasp yaw and the hole position. The normalizer stays
+# fit on the recorded data: the evaluation's scenes are not turned. Launch with the piece and scene
+# representation as insert_fmb_fused_pcd:
+#   python train.py --config-name=experiment/insert_fmb_fused_pcd_planar_rigid_transform task.piece=hexagon_medium_h100
+defaults:
+  - insert_fmb_fused_pcd
+  - /augmentation@train_augmentations.planar_rigid_transform: planar_rigid_transform
+  - _self_
+
+name: insert_fmb_fused_pcd_planar_rigid_transform

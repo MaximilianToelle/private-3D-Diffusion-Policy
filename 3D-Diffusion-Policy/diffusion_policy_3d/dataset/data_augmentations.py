@@ -109,6 +109,56 @@ class ShiftedPhaseSwitches:
         return batch
 
 
+class PlanarRigidTransform:
+    """
+    Turns a whole sample about the vertical axis through the tcp position of its last observation
+    and shifts it along the table: per sample one angle, uniform in +-max_rotation_deg, and one
+    shift, uniform in +-max_shift [m] along x and along y. Applied to every stored point (position
+    turned and shifted, normal turned) and to the tcp poses of the proprio and of every action
+    (position turned and shifted, rot6d columns turned); finger positions, gripper commands and
+    point colors stay. Before the point sampling: farthest point sampling depends on distances
+    only, which the turn keeps, so it picks the same points as on the recorded pool up to float
+    rounding at near-equal distances.
+    """
+    def __init__(self, representation_space, point_normals, max_rotation_deg, max_shift):
+        assert representation_space == "abs_ee_pose", \
+            "PlanarRigidTransform turns the tcp poses of abs_ee_pose proprio and actions"
+        self.point_normals = point_normals
+        self.max_rotation = max_rotation_deg * torch.pi / 180
+        self.max_shift = max_shift
+
+    def __call__(self, batch):
+        obs = batch['obs']
+        proprio = obs['agent_proprio']                                  # (B, T, 9 + fingers)
+        B, device = proprio.shape[0], proprio.device
+        angle = (2 * torch.rand(B, device=device) - 1) * self.max_rotation
+        rotation = torch.zeros(B, 3, 3, device=device)
+        rotation[:, 0, 0], rotation[:, 0, 1] = torch.cos(angle), -torch.sin(angle)
+        rotation[:, 1, 0], rotation[:, 1, 1] = torch.sin(angle), torch.cos(angle)
+        rotation[:, 2, 2] = 1
+        pivot = torch.cat([proprio[:, -1, :2], torch.zeros(B, 1, device=device)], dim=-1)
+        shift = torch.cat([(2 * torch.rand(B, 2, device=device) - 1) * self.max_shift,
+                           torch.zeros(B, 1, device=device)], dim=-1)
+
+        def turn(vectors):                                              # (B, ..., 3)
+            return (vectors.reshape(B, -1, 3) @ rotation.transpose(1, 2)).reshape(vectors.shape)
+
+        def move(positions):                                            # (B, ..., 3)
+            return turn(positions - pivot.view(B, *[1] * (positions.dim() - 2), 3)) \
+                + (pivot + shift).view(B, *[1] * (positions.dim() - 2), 3)
+
+        def move_poses(poses):                                          # (B, steps, [x, y, z, rot6d, ...])
+            return torch.cat([move(poses[..., :3]), turn(poses[..., 3:6]), turn(poses[..., 6:9]), poses[..., 9:]], dim=-1)
+
+        point_cloud = obs['point_cloud']                                # (B, T, [R,] P, xyz + [normals] + [colors])
+        normals = [turn(point_cloud[..., 3:6])] if self.point_normals else []
+        obs['point_cloud'] = torch.cat([move(point_cloud[..., :3])] + normals
+                                       + [point_cloud[..., 6 if self.point_normals else 3:]], dim=-1)
+        obs['agent_proprio'] = move_poses(proprio)
+        batch['action'] = move_poses(batch['action'])
+        return batch
+
+
 class GaussianFPS:
     """
     Standard Farthest Point Sampling on the GPU.

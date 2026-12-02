@@ -1,0 +1,8 @@
+# PlanarRigidTransform: every training sample turned about the vertical axis through the tcp and
+# shifted along the table. 10 deg keeps a turned FMB piece's yaw inside its symmetry period (the env
+# leaves YAW_MARGIN_DEG = 10 at each end), where the oracle grips the same faces.
+_target_: diffusion_policy_3d.dataset.data_augmentations.PlanarRigidTransform
+representation_space: ${policy.representation_space}
+point_normals: ${scene_representation.point_normals}
+max_rotation_deg: 10
+max_shift: 0.02
