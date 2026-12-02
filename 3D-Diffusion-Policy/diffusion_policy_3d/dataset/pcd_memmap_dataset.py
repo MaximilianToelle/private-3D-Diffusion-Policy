@@ -18,7 +18,10 @@ validation a fixed one, which the augmentation controls through random_start_poi
 
 With region_pools (fused_pcd_roi) the pool is stored per region, (T, R, P, 3) with
 num_region_points (T, R) instead of num_valid_points, plus the phase of every step; the
-RegionalFPS augmentation samples it.
+RegionalFPS augmentation samples it. The phase reaches the augmentations as switch_offsets
+(T, S): for every phase switch of the episode, the step it happens at minus the observation's
+step. The phase is the number of offsets <= 0, and ShiftedPhaseSwitches moves the switches by
+adding to them.
 
 The point channels: the position, then with point_normals the unit surface normal, then with
 point_colors the color (point_color, rgb in [0, 1]).
@@ -45,11 +48,25 @@ from diffusion_policy_3d.dataset.multi_memmap_dataset import FINGER_JOINT_LIMITS
 from diffusion_policy_3d.model.common.normalizer import LinearNormalizer, SingleFieldLinearNormalizer
 
 ROT6D_DIMS = list(range(3, 9))  # in the abs_ee_pose proprio and action
+# switch offset of a switch the episode never reaches: no shift brings it to an observation
+UNREACHED_SWITCH_OFFSET = 1_000_000
 
 
 def pose7_to_pose9(pose7):
     """[x, y, z, qw, qx, qy, qz] -> [x, y, z, rot6d]. Shape: (..., 7) -> (..., 9)."""
     return mat_to_pose9d_np(pose7_to_mat_np(pose7))
+
+
+def _switch_offsets(phases, episode_ends, num_switches):
+    """(steps, num_switches): for every phase switch of the step's episode, the step it happens at
+    (the first step of the next phase) minus the step. A step's phase is the number of its
+    offsets <= 0."""
+    offsets = np.full((len(phases), num_switches), UNREACHED_SWITCH_OFFSET, dtype=np.int64)
+    for start, end in zip(np.concatenate([[0], episode_ends[:-1]]), episode_ends):
+        switch_steps = np.flatnonzero(np.diff(phases[start:end])) + 1
+        offsets[start:end, :len(switch_steps)] = switch_steps - np.arange(end - start)[:, None]
+    assert np.array_equal((offsets <= 0).sum(-1), phases), "the stored phases do not start at 0 and rise by one per switch"
+    return offsets
 
 
 class PointCloudMemmapDataset(MultiMemmapDataset):
@@ -112,6 +129,12 @@ class PointCloudMemmapDataset(MultiMemmapDataset):
                 f"  {self.dataset_paths[0]}: {self.scene_representation}\n  {path}: "
                 f"{attrs['scene_representation']}")
 
+        # the samplers read switch_offsets like a stored array
+        if region_pools:
+            for buf in self.replay_buffers:
+                num_switches = len(buf.root['meta']['roi_selection']['phases']) - 1
+                buf.data['switch_offsets'] = _switch_offsets(np.asarray(buf['phase']), buf.episode_ends[:], num_switches)
+
     def _low_dim_keys(self):
         """The stored arrays the proprio and actions are made of."""
         if self.representation_space == 'abs_joint_pos':
@@ -133,7 +156,7 @@ class PointCloudMemmapDataset(MultiMemmapDataset):
     def _sampler_keys(self):
         return (['point_cloud', self.pool_size_key] + self._low_dim_keys()
                 + (['point_normal'] if self.point_normals else []) + (['point_color'] if self.point_colors else [])
-                + (['phase'] if self.region_pools else [])
+                + (['switch_offsets'] if self.region_pools else [])
                 + self.actor_keys)
 
     def get_episode_init_data(self, global_episode_idx):
@@ -273,7 +296,7 @@ class PointCloudMemmapDataset(MultiMemmapDataset):
                     + ([sample['point_normal'][:self.n_obs_steps]] if self.point_normals else [])
                     + ([sample['point_color'][:self.n_obs_steps]] if self.point_colors else []), axis=-1)),
                 self.pool_size_key: torch.from_numpy(sample[self.pool_size_key][:self.n_obs_steps].astype(np.int64)),
-                **({'phase': torch.from_numpy(sample['phase'][:self.n_obs_steps].astype(np.int64))} if self.region_pools else {}),
+                **({'switch_offsets': torch.from_numpy(sample['switch_offsets'][:self.n_obs_steps].copy())} if self.region_pools else {}),
                 'agent_proprio': torch.from_numpy(self._agent_proprio(sample)[:self.n_obs_steps].astype(np.float32)),
             },
             'action': torch.from_numpy(self._action(sample).astype(np.float32)),

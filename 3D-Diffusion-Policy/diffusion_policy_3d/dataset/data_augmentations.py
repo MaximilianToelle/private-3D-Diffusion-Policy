@@ -119,7 +119,8 @@ class RegionalFPS:
         obs = batch['obs']
         pools = obs['point_cloud']                                      # (B, T, R, P, channels)
         num_region_points = obs.pop('num_region_points')                # (B, T, R)
-        phase = obs.pop('phase')                                        # (B, T)
+        # the number of the episode's phase switches at or before the observation
+        phase = (obs.pop('switch_offsets') <= 0).sum(-1)                # (B, T)
         B, T, R, P, channels = pools.shape
         sampled = regional_farthest_point_downsample(
             pools.reshape(B * T, R, P, channels),
@@ -128,6 +129,25 @@ class RegionalFPS:
             random_start_point=self.random_start_point,
         )
         obs['point_cloud'] = sampled.view(B, T, -1, channels)
+        return batch
+
+
+class ShiftedPhaseSwitches:
+    """
+    Moves every phase switch of a sample's episode by one shift, drawn per sample uniformly from
+    -max_shift_steps to max_shift_steps (positive: later), so that an observation near a switch
+    can get the region set of the previous or the next phase: an ROI selection whose switch timing
+    is off. For training, before RegionalFPS, which reads the phase from the moved switches. Both
+    observations of a sample share the shift, so their phases keep their order.
+    """
+    def __init__(self, max_shift_steps):
+        self.max_shift_steps = max_shift_steps
+
+    def __call__(self, batch):
+        switch_offsets = batch['obs']['switch_offsets']                 # (B, T, S)
+        shift = torch.randint(-self.max_shift_steps, self.max_shift_steps + 1,
+                              (switch_offsets.shape[0], 1, 1), device=switch_offsets.device)
+        batch['obs']['switch_offsets'] = switch_offsets + shift
         return batch
 
 
