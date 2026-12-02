@@ -14,8 +14,23 @@ name: insert_fmb_fused_pcd
 
 policy:
   representation_space: abs_ee_pose
+  network:
+    # DDIM over all 100 training timesteps, so that sampling does not limit the precision at the
+    # hole (1.3-1.5 mm clearance per side)
+    num_inference_steps: 100
 
 data:
   # per piece and scene representation, a directory of datasets, one per recording
   dataset_path: ${repo_root:}/datasets/insert_fmb/${scene_representation.name}/${task.piece}
   num_train_episodes: 450   # of 500
+
+env_runner:
+  eval_episodes: 50   # every held-out episode
+
+training:
+  # 25 epochs of 450 episodes are 17.5k gradient steps (batch 128): validation rollouts, validation
+  # loss and checkpoints at this interval show where the held-out success peaks
+  num_epochs: 400
+  rollout_every: 25
+  val_every: 25
+  sample_every: 25
