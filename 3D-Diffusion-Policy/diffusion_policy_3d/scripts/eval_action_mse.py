@@ -37,7 +37,7 @@ from termcolor import cprint
 
 from train import TrainDP3Workspace
 from diffusion_policy_3d.dataset.base_dataset import BaseDataset
-from diffusion_policy_3d.dataset.data_augmentations import GaussianCompose
+from diffusion_policy_3d.dataset.data_augmentations import compose_augmentations
 from diffusion_policy_3d.common.pytorch_util import dict_apply
 
 from diffusion_policy_3d.common.config_resolvers import register_config_resolvers
@@ -71,11 +71,7 @@ def evaluate_action_mse(checkpoint_path: str, dataset_path: str,
     cprint(f"Training episodes: {np.nonzero(dataset.global_train_mask)[0].tolist()}", "cyan")
 
     # ── Configure augmentations (train augmentations to model training distribution) ──
-    if cfg.scene_representation.get('train_data_augmentations') is not None:
-        augmentations = [hydra.utils.instantiate(t_cfg) for t_cfg in cfg.scene_representation.train_data_augmentations]
-        train_data_augmentations = GaussianCompose(augmentations)
-    else:
-        raise ValueError("Train data augmentations must be explicitly provided in the dataset config!")
+    train_data_augmentations = compose_augmentations(cfg.scene_representation.train_data_augmentations)
 
     # ── Configure policy ──
     device = torch.device(cfg.training.device)

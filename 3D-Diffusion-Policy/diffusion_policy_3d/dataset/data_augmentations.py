@@ -1,4 +1,6 @@
+import hydra
 import torch
+from omegaconf import ListConfig
 from pytorch3d.ops import sample_farthest_points, ball_query
 
 from diffusion_policy_3d.scene_representations.perception_utils import (
@@ -6,6 +8,7 @@ from diffusion_policy_3d.scene_representations.perception_utils import (
     regional_farthest_point_downsample,
 )
 from diffusion_policy_3d.scene_representations.roi_selection import ROI_SELECTIONS
+from diffusion_policy_3d.scene_representations.roi_selection.base import flip_regions, split_points
 
 
 class GaussianCompose:
@@ -17,6 +20,41 @@ class GaussianCompose:
         for t in self.transforms:
             batch = t(batch)
         return batch
+
+
+def compose_augmentations(augmentation_configs):
+    """GaussianCompose of the augmentations of a config (name -> augmentation), applied in the
+    config's order."""
+    # for now also a list: the configs of the checkpoints trained before the names, for the
+    # analysis of the running stacking runs
+    if isinstance(augmentation_configs, ListConfig):
+        return GaussianCompose([hydra.utils.instantiate(config) for config in augmentation_configs])
+    return GaussianCompose([hydra.utils.instantiate(config) for config in augmentation_configs.values()])
+
+
+class Schedule:
+    """A value that changes over training: __call__(global_step) gives it at that optimizer step."""
+    def __call__(self, global_step: int) -> float:
+        raise NotImplementedError
+
+
+class ConstantSchedule(Schedule):
+    """The same value at every optimizer step."""
+    def __init__(self, value):
+        self.value = value
+
+    def __call__(self, global_step):
+        return self.value
+
+
+class LinearSchedule(Schedule):
+    """From start to end linearly over the first ramp_steps optimizer steps, then end."""
+    def __init__(self, start, end, ramp_steps):
+        self.start, self.end, self.ramp_steps = start, end, ramp_steps
+
+    def __call__(self, global_step):
+        progress = min(global_step / self.ramp_steps, 1.0)
+        return self.start + progress * (self.end - self.start)
 
 
 class GaussianFPS:
@@ -126,6 +164,41 @@ class RegionalFPS:
             pools.reshape(B * T, R, P, channels),
             num_region_points.reshape(B * T, R),
             self.points_per_region.to(pools.device)[phase.reshape(B * T)],
+            random_start_point=self.random_start_point,
+        )
+        obs['point_cloud'] = sampled.view(B, T, -1, channels)
+        return batch
+
+
+class RegionalFPSFlippedRegions:
+    """
+    RegionalFPS whose region set has each region switched in or out with flip_probability
+    (flip_regions): an ROI selection that misjudges regions. One draw per sample, shared by its
+    observations: a region misjudged at t-1 is misjudged at t too, and a phase switch between
+    them stays. The active regions share num_points equally (split_points). flip_probability is
+    a Schedule over the optimizer steps; train.py sets global_step before every batch. For
+    training.
+    """
+    def __init__(self, env_id, roi_selection_mode, flip_probability, num_points=1024, random_start_point=True):
+        self.active_regions_per_phase = ROI_SELECTIONS[env_id].points_per_region(roi_selection_mode, num_points) > 0
+        self.flip_probability = flip_probability
+        self.num_points = num_points
+        self.random_start_point = random_start_point
+        self.global_step = 0
+
+    def __call__(self, batch):
+        obs = batch['obs']
+        pools = obs['point_cloud']                                      # (B, T, R, P, channels)
+        num_region_points = obs.pop('num_region_points')                # (B, T, R)
+        # the number of the episode's phase switches at or before the observation
+        phase = (obs.pop('switch_offsets') <= 0).sum(-1)                # (B, T)
+        B, T, R, P, channels = pools.shape
+        flips = torch.rand(B, 1, R, device=pools.device) < self.flip_probability(self.global_step)
+        active_regions = flip_regions(self.active_regions_per_phase.to(pools.device)[phase], flips, num_region_points > 0)
+        sampled = regional_farthest_point_downsample(
+            pools.reshape(B * T, R, P, channels),
+            num_region_points.reshape(B * T, R),
+            split_points(active_regions.reshape(B * T, R), self.num_points),
             random_start_point=self.random_start_point,
         )
         obs['point_cloud'] = sampled.view(B, T, -1, channels)

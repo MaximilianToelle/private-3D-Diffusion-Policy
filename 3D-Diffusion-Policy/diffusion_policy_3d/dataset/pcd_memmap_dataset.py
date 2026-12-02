@@ -315,7 +315,7 @@ if __name__ == "__main__":
     from torch.utils.data import DataLoader
 
     from diffusion_policy_3d.common.pytorch_util import dict_apply
-    from diffusion_policy_3d.dataset.data_augmentations import GaussianCompose
+    from diffusion_policy_3d.dataset.data_augmentations import compose_augmentations
 
     from diffusion_policy_3d.common.config_resolvers import register_config_resolvers
 
@@ -339,12 +339,8 @@ if __name__ == "__main__":
         print("DataLoader instantiated.")
 
         device = torch.device(cfg.training.device)
-        # train.py requires both lists, so instantiate them the same way instead of tolerating
-        # their absence -- a config that fails here would fail at the start of training too.
-        train_data_augmentations = GaussianCompose(
-            [hydra.utils.instantiate(t_cfg) for t_cfg in cfg.scene_representation.train_data_augmentations])
-        val_data_augmentations = GaussianCompose(
-            [hydra.utils.instantiate(t_cfg) for t_cfg in cfg.scene_representation.val_data_augmentations])
+        train_data_augmentations = compose_augmentations(cfg.scene_representation.train_data_augmentations)
+        val_data_augmentations = compose_augmentations(cfg.scene_representation.val_data_augmentations)
 
         # =========================================================
         # Test normalization, on an augmented batch, since that is what the policy receives

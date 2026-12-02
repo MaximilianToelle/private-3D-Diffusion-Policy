@@ -21,15 +21,15 @@ obs_wrapper_builder:
   roi_selection_mode: ${scene_representation.roi_selection_mode}
   point_colors: ${scene_representation.point_colors}
 
+# farthest_point_sampling of every region on its own; num_points and random_start_point as in
+# point_cloud.yaml
 train_data_augmentations:
-  - _target_: diffusion_policy_3d.dataset.data_augmentations.RegionalFPS
+  farthest_point_sampling:
+    _target_: diffusion_policy_3d.dataset.data_augmentations.RegionalFPS
     env_id: ${task.env_id}
     roi_selection_mode: ${scene_representation.roi_selection_mode}
-    num_points: ${scene_representation.params.num_points}
-    random_start_point: true   # a different subset of the same pool in every epoch
 val_data_augmentations:
-  - _target_: diffusion_policy_3d.dataset.data_augmentations.RegionalFPS
+  farthest_point_sampling:
+    _target_: diffusion_policy_3d.dataset.data_augmentations.RegionalFPS
     env_id: ${task.env_id}
     roi_selection_mode: ${scene_representation.roi_selection_mode}
-    num_points: ${scene_representation.params.num_points}
-    random_start_point: false  # one fixed subset, so the val loss stays comparable

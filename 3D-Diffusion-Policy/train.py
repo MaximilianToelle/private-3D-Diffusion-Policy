@@ -26,7 +26,7 @@ from hydra.core.hydra_config import HydraConfig
 from diffusion_policy_3d.policy.dp3 import DP3
 from diffusion_policy_3d.policy.gsplat_dp3 import GSplatDP3
 from diffusion_policy_3d.dataset.base_dataset import BaseDataset
-from diffusion_policy_3d.dataset.data_augmentations import GaussianCompose
+from diffusion_policy_3d.dataset.data_augmentations import compose_augmentations
 from diffusion_policy_3d.env_runner.base_runner import BaseRunner
 from diffusion_policy_3d.common.checkpoint_util import TopKCheckpointManager
 from diffusion_policy_3d.common.pytorch_util import dict_apply, optimizer_to
@@ -167,17 +167,8 @@ class TrainDP3Workspace:
                 self.epoch += 1
 
         # configure GPU augmentations
-        if cfg.scene_representation.get('train_data_augmentations') is not None:
-            augmentations = [hydra.utils.instantiate(t_cfg) for t_cfg in cfg.scene_representation.train_data_augmentations]
-            self.train_data_augmentations = GaussianCompose(augmentations)
-        else:
-            raise ValueError("Train data augmentations must be explicitly provided in the dataset config!")
-            
-        if cfg.scene_representation.get('val_data_augmentations') is not None:
-            augmentations = [hydra.utils.instantiate(t_cfg) for t_cfg in cfg.scene_representation.val_data_augmentations]
-            self.val_data_augmentations = GaussianCompose(augmentations)
-        else:
-            raise ValueError("Eval data augmentations must be explicitly provided in the dataset config!")
+        self.train_data_augmentations = compose_augmentations(cfg.scene_representation.train_data_augmentations)
+        self.val_data_augmentations = compose_augmentations(cfg.scene_representation.val_data_augmentations)
 
         self.model.set_normalizer(normalizer)
         if cfg.training.use_ema:
@@ -287,7 +278,9 @@ class TrainDP3Workspace:
                         h2d_end.record()
                     t1_1 = time.time()
 
-                    # augmentations
+                    # augmentations, with the step count for those that change over training
+                    for augmentation in self.train_data_augmentations.transforms:
+                        augmentation.global_step = self.global_step
                     batch = self.train_data_augmentations(batch)
                     t1_2 = time.time()
                     

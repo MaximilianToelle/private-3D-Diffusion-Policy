@@ -2,14 +2,12 @@
 # (ShiftedPhaseSwitches): an ROI selection whose switch timing is off. Validation and rollouts keep
 # the gripper rule. Select it with scene_representation=fused_pcd_roi_shifted_switches.
 defaults:
-  - fused_pcd_roi
+  # _self_ first, so that the shift comes before fused_pcd_roi's farthest_point_sampling, which
+  # reads the phase
   - _self_
+  - fused_pcd_roi
 
 train_data_augmentations:
-  - _target_: diffusion_policy_3d.dataset.data_augmentations.ShiftedPhaseSwitches
+  shifted_phase_switches:
+    _target_: diffusion_policy_3d.dataset.data_augmentations.ShiftedPhaseSwitches
     max_shift_steps: 20   # the largest shift of the phase-switch analysis
-  - _target_: diffusion_policy_3d.dataset.data_augmentations.RegionalFPS
-    env_id: ${task.env_id}
-    roi_selection_mode: ${scene_representation.roi_selection_mode}
-    num_points: ${scene_representation.params.num_points}
-    random_start_point: true   # a different subset of the same pool in every epoch

@@ -1,0 +1,18 @@
+# @package _global_
+# stack_blocks_fused_pcd whose training samples have each region switched in or out with
+# probability 0.04 (scene_representation/fused_pcd_roi_flipped_regions.yaml): an ROI selection
+# that misjudges regions in 15 % of the samples. Launch with
+#   python train.py --config-name=experiment/stack_blocks_fused_pcd_flipped_regions
+defaults:
+  - stack_blocks_fused_pcd
+  - override /scene_representation: fused_pcd_roi_flipped_regions
+  - _self_
+
+name: stack_blocks_fused_pcd_flipped_regions
+
+scene_representation:
+  train_data_augmentations:
+    farthest_point_sampling:
+      flip_probability:
+        _target_: diffusion_policy_3d.dataset.data_augmentations.ConstantSchedule
+        value: 0.04

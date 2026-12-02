@@ -95,7 +95,7 @@ if __name__ == "__main__":
     import time
     import tqdm
     from diffusion_policy_3d.common.pytorch_util import dict_apply
-    from diffusion_policy_3d.dataset.data_augmentations import GaussianCompose
+    from diffusion_policy_3d.dataset.data_augmentations import compose_augmentations
     from omegaconf import OmegaConf
 
     OmegaConf.register_new_resolver("eval", eval, replace=True)
@@ -122,8 +122,7 @@ if __name__ == "__main__":
         device = torch.device(cfg.training.device)
 
         if 'train_data_augmentations' in cfg.task and cfg.task.train_data_augmentations is not None:
-            augmentations = [hydra.utils.instantiate(t_cfg) for t_cfg in cfg.task.train_data_augmentations]
-            train_data_augmentations = GaussianCompose(augmentations)
+            train_data_augmentations = compose_augmentations(cfg.task.train_data_augmentations)
 
         for epoch in range(num_epochs):
             print(f"\n--- Epoch {epoch + 1}/{num_epochs} ---")
