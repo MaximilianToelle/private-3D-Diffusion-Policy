@@ -1,0 +1,6 @@
+# fused_pcd_roi with every region of the task's RoiSelection in every step (static_roi_selection).
+defaults:
+  - fused_pcd_roi
+  - _self_
+
+roi_selection_mode: static_roi_selection

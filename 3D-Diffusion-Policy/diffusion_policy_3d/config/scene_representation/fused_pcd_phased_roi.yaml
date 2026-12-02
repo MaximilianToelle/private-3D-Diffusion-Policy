@@ -1,0 +1,6 @@
+# fused_pcd_roi with the active regions of the current phase (phased_roi_selection).
+defaults:
+  - fused_pcd_roi
+  - _self_
+
+roi_selection_mode: phased_roi_selection

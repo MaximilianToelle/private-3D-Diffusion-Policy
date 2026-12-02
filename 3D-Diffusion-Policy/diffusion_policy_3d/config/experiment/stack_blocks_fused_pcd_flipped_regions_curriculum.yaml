@@ -1,21 +1,21 @@
 # @package _global_
-# stack_blocks_fused_pcd whose training samples have each region switched in or out with a
-# probability that falls from 0.5 (uniformly random region sets) to 0.04 over the first 30k
-# optimizer steps, then stays (scene_representation/fused_pcd_roi_flipped_regions.yaml): an ROI
+# stack_blocks_fused_pcd on the phased ROI selection whose training samples have each region
+# switched in or out with a probability that falls from 0.5 (uniformly random region sets) to 0.04
+# over the first 30k optimizer steps, then stays (augmentation/flipped_regions.yaml): an ROI
 # selection that starts bad and improves. Launch with
 #   python train.py --config-name=experiment/stack_blocks_fused_pcd_flipped_regions_curriculum
 defaults:
   - stack_blocks_fused_pcd
-  - override /scene_representation: fused_pcd_roi_flipped_regions
+  - /augmentation@train_augmentations.flipped_regions: flipped_regions
   - _self_
+  - override /scene_representation: fused_pcd_phased_roi
 
 name: stack_blocks_fused_pcd_flipped_regions_curriculum
 
-scene_representation:
-  train_data_augmentations:
-    farthest_point_sampling:
-      flip_probability:
-        _target_: diffusion_policy_3d.dataset.data_augmentations.LinearSchedule
-        start: 0.5
-        end: 0.04
-        ramp_steps: 30000
+train_augmentations:
+  flipped_regions:
+    flip_probability:
+      _target_: diffusion_policy_3d.dataset.data_augmentations.LinearSchedule
+      start: 0.5
+      end: 0.04
+      ramp_steps: 30000

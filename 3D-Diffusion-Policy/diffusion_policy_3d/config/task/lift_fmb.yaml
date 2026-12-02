@@ -1,6 +1,8 @@
 # Lift an FMB piece from the table (LiftFmbObjectFr3Env-v1). The piece is chosen at launch:
 # task.piece=hexagon_large_h100 (FmbObject.name).
 
+name: lift_fmb
+dataset_subfolder: /${task.piece}   # one directory of datasets per piece
 piece: ???
 env_id: LiftFmbObjectFr3Env-v1
 max_steps: 200   # the env's own limit; the demonstrations take 102-120 steps

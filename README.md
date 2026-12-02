@@ -17,7 +17,8 @@ Upstream's docs are preserved in [DP3_README.md](DP3_README.md), [INSTALL.md](IN
 | nvblox TSDF + RADIO features | `mindmap_dp3` (branch) | | `NvbloxSceneMapper` | `convert_wrist_cam_gsworld_to_nvblox_mindmap.py` |
 | DynaGSLAM online Gaussians, wrist camera | `dynagslam` | `stack_dynagslam` | `DynaGSLAMSceneMapper` | none yet, see [DynaGSLAM](#dynagslam) |
 | Single-frame point cloud, no memory | `single_step_pcd` | `stack_single_step_pcd` | none | `convert_to_single_step_pcd_memmap.py` |
-| Point cloud fused from all cameras | `fused_pcd_dense`, `fused_pcd_sparse` | `lift_fmb_fused_pcd` | none | `convert_to_fused_pcd_memmap.py` |
+| Point cloud fused from all cameras: hand, fingers and objects by segmentation (dense) or the whole scene in a crop box (sparse) | `fused_pcd_dense`, `fused_pcd_sparse` | `lift_fmb_fused_pcd`, `insert_fmb_fused_pcd` | none | `convert_to_fused_pcd_memmap.py --variant dense / sparse` |
+| Fused point cloud of the task's regions of interest, all regions throughout (static) or the regions of the current phase (phased) | `fused_pcd_static_roi`, `fused_pcd_phased_roi` | `insert_fmb_fused_pcd`, `stack_blocks_fused_pcd` | none | `convert_to_fused_pcd_memmap.py --variant roi` (one dataset for both) |
 
 Converters live in the outer repository under `scripts/dataset/conversion/`.
 
@@ -54,15 +55,43 @@ bash scripts/train_policy.sh lift_fmb_fused_pcd hexagon_large 42 0 task.piece=he
 
 | file / folder | holds |
 |---|---|
-| `experiment/` | one file per experiment: one task, one scene representation, one policy, its data and name |
-| `task/` | the ManiSkill env: env id, piece, max_steps, its callbacks |
-| `scene_representation/` | what the policy sees and how: parameters stamped into the dataset, depth source, cameras, observation-wrapper builder, dataset class, point sampling, its callbacks |
+| `experiment/` | one file per experiment: one task, one scene representation, one policy, its training augmentations, its train/validation split and name; it inherits `base.yaml`, a variant of an experiment inherits that experiment |
+| `task/` | the ManiSkill env: name, env id, piece, max_steps, its callbacks, and its dataset subfolder |
+| `scene_representation/` | what the policy sees and how: parameters stamped into the dataset, depth source, cameras, observation-wrapper builder, dataset class, point sampling (`train_point_sampling`, `val_point_sampling`), its callbacks |
+| `augmentation/` | random variations of the training samples; an experiment adds one to `train_augmentations` with `- /augmentation@train_augmentations.<name>: <name>` |
 | `policy/` | the network, its frame (`representation_space`), horizon, observation and action steps |
 | `base.yaml` | settings every experiment shares (evaluation, training, logging), and the `dataset`, `shape_meta` and `env_runner` assembled from the selected files |
 | `dp3_legacy/` | upstream's MetaWorld, Adroit, DexArt and RealDex configs, archived |
 
 Every value is defined in exactly one file. `${merge:a,b}` in `base.yaml` joins two dictionaries
-and fails if both define the same key.
+and fails if both define the same key. Datasets live in
+`datasets/<task>/<scene representation>[/<piece>]`, a directory of datasets, one per recording.
+A fact about a task that only one scene representation reads (its regions of interest, GSWorld's
+scanned scene) lives with that representation, keyed by the task's env id. `fused_pcd.yaml`,
+`fused_pcd_roi.yaml`, `point_cloud.yaml` and `policy/diffusion_unet.yaml` are parents, never
+selected directly.
+
+## Code
+
+`3D-Diffusion-Policy/diffusion_policy_3d/`:
+
+| module | holds |
+|---|---|
+| `scene_representations/perception_utils.py` | camera geometry shared by every representation: depth in meters, camera poses, backprojection, fusion of all cameras, voxel reduction |
+| `scene_representations/fused_pcd.py` | `fused_pcd()`: one frame to the dense or sparse cloud |
+| `scene_representations/roi_selection/` | one `RoiSelection` per task: its regions, phases and region clouds (static and phased ROI) |
+| `scene_representations/point_sampling.py` | farthest point sampling of a cloud, of every region of a cloud, of the stored pools; `PointCloudFPS` and `RegionalFPS` sample a training batch |
+| `scene_representations/*_scene_mapper.py` | stateful mappers: spatial-memory point cloud, DynaGSLAM |
+| `dataset/*_memmap_dataset.py` | datasets reading the converted memmaps |
+| `dataset/data_augmentations.py` | training augmentations (`FlippedRegions`, `ShiftedPhaseSwitches`), their schedules, and `compose_batch_transforms` |
+| `env/maniskill/observation_wrapper/` | rollout wrappers, one per representation |
+| `env_runner/` | `ManiSkillRunner`, the wrapper builders per representation, callbacks |
+
+A training batch goes from the dataset to the GPU, through the experiment's
+`train_augmentations` in their order, then through the scene representation's
+`train_point_sampling`; validation uses `val_point_sampling` alone (`compose_batch_transforms`).
+The same frame-to-cloud function and point sampling serve the converter, training and the
+rollout wrapper.
 
 Rollouts run inside training via `ManiSkillRunner`, so a training run also exercises the
 environment and the wrapper chain.
@@ -101,7 +130,8 @@ One implementation serving both is what keeps training data and rollout observat
 
 A new baseline needs:
 
-1. A mapper in `scene_representations/`, shared tensor work in its `perception_utils.py`.
+1. A mapper in `scene_representations/`, shared camera geometry in its `perception_utils.py` and
+   point sampling in its `point_sampling.py`.
 2. A `config/scene_representation/<name>.yaml`, whose `params` are the single source of truth for
    mapper parameters.
 3. A converter in the outer repository that builds the mapper from that yaml and stamps the
@@ -117,7 +147,10 @@ Conventions:
 - The builder asserts the composed `params` equal the dataset's stamp, so editing them after
   converting fails loudly instead of evaluating on a representation the policy never saw.
 - Mappers return the full representation. Downsampling to the policy's fixed size is a separate
-  call: a GPU data augmentation when training, deterministic per step at rollout.
+  call: the scene representation's point sampling on the GPU when training, deterministic per
+  step at rollout.
+- Training augmentations belong to the experiment and run before the point sampling. One that
+  needs a certain representation or action space asserts it.
 - Wrappers change env state, callbacks in `env_runner/maniskill_callbacks.py` only observe it.
 - Shared helpers are module-level functions, not staticmethods, so each has one owner.
 

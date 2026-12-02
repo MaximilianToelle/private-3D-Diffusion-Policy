@@ -5,6 +5,10 @@ defaults:
 
 name: gsworld
 
+# GSWorld's pre-scanned Gaussians of each task's scene, by env id
+gsworld_scenes:
+  StackFr3WristCamEnv-v1: fr3_stack_with_normals
+
 params: {}   # no converter stamp: the dataset checks min_opacity against its own attrs
 
 dataset:
@@ -18,7 +22,7 @@ obs_wrapper_builder:
   agent_proprio_dim: ${proprio_shape_meta.agent_proprio.shape[0]}
   n_obs_steps: ${policy.n_obs_steps}
   n_action_steps: ${policy.n_action_steps}
-  scene_gs_cfg_name: ${task.gsworld_scene}
+  scene_gs_cfg_name: ${scene_representation.gsworld_scenes[${task.env_id}]}
   num_gaussians: ${scene_representation.num_gaussians}
   min_opacity: ${scene_representation.min_opacity}
   use_gsplat_viewer: false

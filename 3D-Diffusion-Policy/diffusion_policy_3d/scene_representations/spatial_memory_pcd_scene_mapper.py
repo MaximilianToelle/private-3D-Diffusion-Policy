@@ -9,7 +9,7 @@ voxel dedup. The voxel dedup keeps real observed points rather than voxel centro
 
 The mapper deliberately does NOT downsample: ``get_scene_representation`` returns the full
 memory, whose size grows over the episode, and reducing it to the fixed number of points DP3
-consumes is a separate, explicit call to ``farthest_point_downsample`` of perception_utils.py.
+consumes is a separate, explicit call to ``farthest_point_downsample`` of point_sampling.py.
 
 Its two callers are the offline converter
 (scripts/dataset/conversion/convert_to_spatial_memory_pcd_memmap.py) and the online

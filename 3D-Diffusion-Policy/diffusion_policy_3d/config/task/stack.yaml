@@ -1,6 +1,7 @@
 # The stack task (StackFr3WristCamEnv-v1).
 
+name: stack
+dataset_subfolder: ""   # one directory of datasets for the task
 env_id: StackFr3WristCamEnv-v1
 max_steps: 400   # the env's own limit
 callbacks: []
-gsworld_scene: fr3_stack_with_normals   # GSWorld's pre-scanned Gaussians of this scene, for scene_representation=gsworld

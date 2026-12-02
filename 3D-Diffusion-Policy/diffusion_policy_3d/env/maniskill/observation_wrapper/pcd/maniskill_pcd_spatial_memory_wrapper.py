@@ -16,8 +16,8 @@ from gym import spaces
 from diffusion_policy_3d.scene_representations.perception_utils import (
     cam2world_cv_from_extrinsic_cv,
     depth_to_meters,
-    farthest_point_downsample,
 )
+from diffusion_policy_3d.scene_representations.point_sampling import farthest_point_downsample
 from diffusion_policy_3d.env.maniskill.observation_wrapper.maniskill_dp3_base_obs_wrapper import (
     ManiSkillDP3BaseObsWrapper,
 )

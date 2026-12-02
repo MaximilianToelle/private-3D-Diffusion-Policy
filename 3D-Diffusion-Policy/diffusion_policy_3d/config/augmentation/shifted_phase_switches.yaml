@@ -1,0 +1,5 @@
+# ShiftedPhaseSwitches: an ROI selection whose switch timing is off. Validation and rollouts keep
+# the gripper rule. Needs fused_pcd_phased_roi.
+_target_: diffusion_policy_3d.dataset.data_augmentations.ShiftedPhaseSwitches
+roi_selection_mode: ${scene_representation.roi_selection_mode}
+max_shift_steps: 20   # the largest shift of the phase-switch analysis

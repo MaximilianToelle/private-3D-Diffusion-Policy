@@ -787,7 +787,7 @@ if __name__ == "__main__":
     from torch.utils.data import DataLoader
     import tqdm as tqdm_module
     from diffusion_policy_3d.common.pytorch_util import dict_apply
-    from diffusion_policy_3d.dataset.data_augmentations import compose_augmentations
+    from diffusion_policy_3d.dataset.data_augmentations import compose_batch_transforms
     from omegaconf import OmegaConf
 
     from diffusion_policy_3d.common.config_resolvers import register_config_resolvers
@@ -838,7 +838,7 @@ if __name__ == "__main__":
 
         device = torch.device(cfg.training.device)
 
-        train_data_augmentations = compose_augmentations(cfg.scene_representation.train_data_augmentations)
+        train_batch_transforms = compose_batch_transforms(cfg, train=True)
 
         for epoch in range(num_epochs):
             print(f"\n--- Epoch {epoch + 1}/{num_epochs} ---")
@@ -854,7 +854,7 @@ if __name__ == "__main__":
                     t1_1 = time.time()
 
                     # augmentations
-                    batch = train_data_augmentations(batch)
+                    batch = train_batch_transforms(batch)
                     t1_2 = time.time()
 
                     print(f" batch generation time {t1-t_before_next_batch:.3f}")

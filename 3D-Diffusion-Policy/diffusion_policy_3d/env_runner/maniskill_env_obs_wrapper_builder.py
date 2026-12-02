@@ -275,7 +275,7 @@ def spatial_memory_pcd(
         cam_name=cam_name,
         scene_mapper=scene_mapper,
         # Not a mapper parameter: the mapper accumulates the full memory and the wrapper samples
-        # it down per step to the num_points the PointCloudFPS augmentation draws from every
+        # it down per step to the num_points the PointCloudFPS point sampling draws from every
         # training batch.
         num_points=composed["num_points"],
     )

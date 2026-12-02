@@ -3,12 +3,12 @@
 # DP3 with the xyzrgb encoder on the region-of-interest clouds fused from all cameras (fingers and
 # the three cubes, fused_pcd_roi), stacking three cubes, with absolute tcp poses as proprio and
 # actions (abs_ee_pose). Launch with the ROI selection mode:
-#   python train.py --config-name=experiment/stack_blocks_fused_pcd scene_representation.roi_selection_mode=static_roi_selection
-#   python train.py --config-name=experiment/stack_blocks_fused_pcd scene_representation.roi_selection_mode=phased_roi_selection
+#   python train.py --config-name=experiment/stack_blocks_fused_pcd scene_representation=fused_pcd_static_roi
+#   python train.py --config-name=experiment/stack_blocks_fused_pcd scene_representation=fused_pcd_phased_roi
 defaults:
   - /base
   - /task: stack_blocks
-  - /scene_representation: fused_pcd_roi
+  - /scene_representation: ???   # fused_pcd_static_roi or fused_pcd_phased_roi
   - /policy: dp3
   - _self_
 
@@ -21,8 +21,6 @@ scene_representation:
   point_colors: true   # the cubes differ only in color
 
 data:
-  # a directory of datasets, one per recording (chunk_0 ... chunk_4)
-  dataset_path: ${repo_root:}/datasets/stack_blocks/${scene_representation.name}
   num_train_episodes: 200   # of 250
 
 training:

@@ -1,11 +1,12 @@
 # @package _global_
-# stack_blocks_fused_pcd whose training samples see their episode's phase switches moved by a
-# random shift (scene_representation/fused_pcd_roi_shifted_switches.yaml): an ROI selection whose
-# switch timing is off. Launch with
+# stack_blocks_fused_pcd on the phased ROI selection whose training samples see their episode's
+# phase switches moved by a random shift (augmentation/shifted_phase_switches.yaml): an ROI
+# selection whose switch timing is off. Launch with
 #   python train.py --config-name=experiment/stack_blocks_fused_pcd_shifted_switches
 defaults:
   - stack_blocks_fused_pcd
-  - override /scene_representation: fused_pcd_roi_shifted_switches
+  - /augmentation@train_augmentations.shifted_phase_switches: shifted_phase_switches
   - _self_
+  - override /scene_representation: fused_pcd_phased_roi
 
 name: stack_blocks_fused_pcd_shifted_switches

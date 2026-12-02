@@ -14,8 +14,8 @@ static_roi_selection to every region in every phase. The phase follows the gripp
 
 Conversion, training and evaluation use this one class. The converter
 (convert_to_fused_pcd_memmap.py --variant roi) stores a farthest-point pool per region and the
-phase of every observation; the RegionalFPS augmentation samples the pools with
-points_per_region; the evaluation wrapper (ROIManiSkillDP3Wrapper) builds the region clouds
+phase of every observation; the RegionalFPS point sampling (point_sampling.py) samples the
+pools with points_per_region; the evaluation wrapper (ROIManiSkillDP3Wrapper) builds the region clouds
 from the rendered cameras and advances the phase with every executed action.
 
 The regions come from the ground-truth segmentation (and a crop from ground-truth actor poses),
@@ -37,14 +37,6 @@ def split_points(active_regions, num_points):
     num_active = active_regions.sum(-1, keepdim=True)
     rank = active_regions.cumsum(-1) - 1
     return active_regions * (num_points // num_active + (rank < num_points % num_active))
-
-
-def flip_regions(active_regions, flips, available_regions):
-    """active_regions (..., R) with the regions of flips switched in or out: an ROI selection that
-    misjudges regions. Only available regions (with stored points) can be switched in; a
-    selection left empty keeps the original."""
-    flipped = (active_regions ^ flips) & available_regions
-    return torch.where(flipped.any(-1, keepdim=True), flipped, active_regions)
 
 
 class RoiSelection:
@@ -89,12 +81,18 @@ class RoiSelection:
         """(phases, regions): num_points split equally (split_points) over the regions active in
         each phase (phased_roi_selection) or over all regions in every phase
         (static_roi_selection)."""
+        return split_points(cls.active_regions_per_phase(roi_selection_mode), num_points)
+
+    @classmethod
+    def active_regions_per_phase(cls, roi_selection_mode: str) -> torch.Tensor:
+        """(phases, regions) bool: the regions active in each phase (phased_roi_selection) or all
+        regions in every phase (static_roi_selection)."""
         assert roi_selection_mode in ROI_SELECTION_MODES, roi_selection_mode
         active_regions = torch.tensor([[region in active for region in cls.SEGMENTED_REGIONS]
                                        for active in cls.ACTIVE_REGIONS_PER_PHASE.values()])
         if roi_selection_mode == "static_roi_selection":
             active_regions = torch.ones_like(active_regions)
-        return split_points(active_regions, num_points)
+        return active_regions
 
     def region_point_clouds(self, depths_m, segmentations, intrinsics, cam2worlds_cv, actor_poses, voxel_size,
                             normals_gl=None, rgbs=None):

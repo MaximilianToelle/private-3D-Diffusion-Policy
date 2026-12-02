@@ -10,15 +10,16 @@ converters. Several converted datasets are pooled through MultiMemmapDataset, si
 runs as a job array producing one dataset per recording.
 
 The dataset hands the padded pool over unchanged, together with num_valid_points. Reducing it
-to the num_points the policy consumes is the job of the PointCloudFPS augmentation configured
-in the scene representation, which runs batched on the GPU: farthest-point sampling of a single sample costs
+to the num_points the policy consumes is the job of the scene representation's point sampling
+(PointCloudFPS, scene_representations/point_sampling.py), which runs batched on the GPU: farthest-point sampling of a single sample costs
 milliseconds on the CPU, which the dataloader workers cannot hide, whereas one call for the
 whole batch costs about as much on the GPU. Training draws a fresh subset every epoch,
-validation a fixed one, which the augmentation controls through random_start_point.
+validation a fixed one, which the point sampling controls through random_start_point.
 
 With region_pools (fused_pcd_roi) the pool is stored per region, (T, R, P, 3) with
 num_region_points (T, R) instead of num_valid_points, plus the phase of every step; the
-RegionalFPS augmentation samples it. The phase reaches the augmentations as switch_offsets
+RegionalFPS point sampling samples it. The phase reaches the training augmentations and the
+point sampling as switch_offsets
 (T, S): for every phase switch of the episode, the step it happens at minus the observation's
 step. The phase is the number of offsets <= 0, and ShiftedPhaseSwitches moves the switches by
 adding to them.
@@ -315,7 +316,7 @@ if __name__ == "__main__":
     from torch.utils.data import DataLoader
 
     from diffusion_policy_3d.common.pytorch_util import dict_apply
-    from diffusion_policy_3d.dataset.data_augmentations import compose_augmentations
+    from diffusion_policy_3d.dataset.data_augmentations import compose_batch_transforms
 
     from diffusion_policy_3d.common.config_resolvers import register_config_resolvers
 
@@ -339,8 +340,8 @@ if __name__ == "__main__":
         print("DataLoader instantiated.")
 
         device = torch.device(cfg.training.device)
-        train_data_augmentations = compose_augmentations(cfg.scene_representation.train_data_augmentations)
-        val_data_augmentations = compose_augmentations(cfg.scene_representation.val_data_augmentations)
+        train_batch_transforms = compose_batch_transforms(cfg, train=True)
+        val_batch_transforms = compose_batch_transforms(cfg, train=False)
 
         # =========================================================
         # Test normalization, on an augmented batch, since that is what the policy receives
@@ -355,7 +356,7 @@ if __name__ == "__main__":
               "Augmenting and normalizing...")
 
         batch = dict_apply(batch, lambda x: x.to(device, non_blocking=True))
-        batch = train_data_augmentations(batch)
+        batch = train_batch_transforms(batch)
 
         test_dict = {
             'point_cloud': batch['obs']['point_cloud'],
@@ -375,9 +376,9 @@ if __name__ == "__main__":
         def sampled_cloud(augmentations):
             return augmentations(copy.deepcopy(raw_batch))['obs']['point_cloud']
         print(f"  train subsets vary across epochs: "
-              f"{not torch.equal(sampled_cloud(train_data_augmentations), sampled_cloud(train_data_augmentations))}")
+              f"{not torch.equal(sampled_cloud(train_batch_transforms), sampled_cloud(train_batch_transforms))}")
         print(f"  val subsets stay fixed:           "
-              f"{torch.equal(sampled_cloud(val_data_augmentations), sampled_cloud(val_data_augmentations))}")
+              f"{torch.equal(sampled_cloud(val_batch_transforms), sampled_cloud(val_batch_transforms))}")
         # =========================================================
 
         num_epochs = 3
@@ -395,7 +396,7 @@ if __name__ == "__main__":
                     batch = dict_apply(batch, lambda x: x.to(device, non_blocking=True))
                     t1_1 = time.time()
 
-                    batch = train_data_augmentations(batch)
+                    batch = train_batch_transforms(batch)
                     t1_2 = time.time()
 
                     print(f" batch generation time {t1-t_before_next_batch:.3f}")

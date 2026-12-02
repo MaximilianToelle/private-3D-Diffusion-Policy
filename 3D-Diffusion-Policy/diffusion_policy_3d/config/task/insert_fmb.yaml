@@ -1,6 +1,8 @@
 # Insert an FMB piece into its hole in the peg board (InsertFmbObjectFr3Env-v1). The piece is
 # chosen at launch: task.piece=hexagon_large_h100 (FmbObject.name).
 
+name: insert_fmb
+dataset_subfolder: /${task.piece}   # one directory of datasets per piece
 piece: ???
 env_id: InsertFmbObjectFr3Env-v1
 max_steps: 400   # the env's own limit; the demonstrations take 187-259 steps

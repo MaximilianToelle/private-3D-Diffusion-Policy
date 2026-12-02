@@ -1,5 +1,7 @@
 # The stack task with start poses randomized within 1 cm instead of 5-10 cm (StackFr3WristCamSimpleEnv-v1).
 
+name: stack_simple
+dataset_subfolder: ""   # one directory of datasets for the task
 env_id: StackFr3WristCamSimpleEnv-v1
 max_steps: 400   # the env's own limit
 callbacks: []

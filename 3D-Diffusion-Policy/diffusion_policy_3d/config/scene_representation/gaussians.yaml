@@ -61,10 +61,9 @@ dataset:
   percentile_histogram_range: 3.0
   percentile_histogram_num_bins: ${eval:'2 ** 22'}
 
-# GPU augmentations from dataset/data_augmentations.py by name, applied in this order; none
-# needed: GaussianMemmapDataset does the active+high-opacity filter and the downsampling to
-# num_gaussians on the cpu.
-train_data_augmentations: {}
-val_data_augmentations: {}
+# No point sampling on the GPU: GaussianMemmapDataset does the active+high-opacity filter and the
+# downsampling to num_gaussians on the cpu.
+train_point_sampling: null
+val_point_sampling: null
 
 callbacks: []

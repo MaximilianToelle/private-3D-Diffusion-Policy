@@ -4,8 +4,8 @@ A "scene mapper" turns per-frame camera observations into the scene representati
 consumes. This module holds nothing but that lifecycle contract, on which the offline dataset
 converters and the online observation wrappers both depend rather than on a specific backend
 (see the architecture section of the repository README). The tensor primitives every
-representation builds on -- depth conversion, camera geometry, point sampling -- are functions
-in perception_utils.py.
+representation builds on are functions in perception_utils.py (depth conversion, camera
+geometry, fusion) and point_sampling.py (farthest point sampling).
 
 The concrete mappers each live in their own module and subclass this contract:
   * SpatialMemoryPcdSceneMapper (spatial_memory_pcd_scene_mapper.py): a point

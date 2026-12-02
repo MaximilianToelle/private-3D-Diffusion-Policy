@@ -1,17 +1,11 @@
 import hydra
 import torch
-from omegaconf import ListConfig
 from pytorch3d.ops import sample_farthest_points, ball_query
 
-from diffusion_policy_3d.scene_representations.perception_utils import (
-    farthest_point_downsample,
-    regional_farthest_point_downsample,
-)
 from diffusion_policy_3d.scene_representations.roi_selection import ROI_SELECTIONS
-from diffusion_policy_3d.scene_representations.roi_selection.base import flip_regions, split_points
 
 
-class GaussianCompose:
+class Compose:
     """Composes several transforms together sequentially."""
     def __init__(self, transforms):
         self.transforms = transforms
@@ -23,13 +17,22 @@ class GaussianCompose:
 
 
 def compose_augmentations(augmentation_configs):
-    """GaussianCompose of the augmentations of a config (name -> augmentation), applied in the
-    config's order."""
-    # for now also a list: the configs of the checkpoints trained before the names, for the
-    # analysis of the running stacking runs
-    if isinstance(augmentation_configs, ListConfig):
-        return GaussianCompose([hydra.utils.instantiate(config) for config in augmentation_configs])
-    return GaussianCompose([hydra.utils.instantiate(config) for config in augmentation_configs.values()])
+    """Compose of the augmentations of a config (name -> augmentation), applied in the config's
+    order."""
+    return Compose([hydra.utils.instantiate(config) for config in augmentation_configs.values()])
+
+
+def compose_batch_transforms(cfg, train):
+    """The GPU transforms from a stored batch to the policy's input, the same for training,
+    validation and every analysis: with train, the experiment's train_augmentations (by name, in
+    order), then the scene representation's train_point_sampling; otherwise its
+    val_point_sampling alone."""
+    representation = cfg.scene_representation
+    transforms = compose_augmentations(cfg.train_augmentations).transforms if train else []
+    point_sampling = representation.train_point_sampling if train else representation.val_point_sampling
+    if point_sampling is not None:
+        transforms.append(hydra.utils.instantiate(point_sampling))
+    return Compose(transforms)
 
 
 class Schedule:
@@ -55,6 +58,55 @@ class LinearSchedule(Schedule):
     def __call__(self, global_step):
         progress = min(global_step / self.ramp_steps, 1.0)
         return self.start + progress * (self.end - self.start)
+
+
+class FlippedRegions:
+    """
+    Switches each region of a sample's ROI selection in or out with flip_probability: an ROI
+    selection that misjudges regions. One draw per sample, shared by its observations: a region
+    misjudged at t-1 is misjudged at t too, and a phase switch between them stays. Only regions
+    with stored points can be switched in; a selection left empty keeps the original. Writes the
+    flipped selection to obs['active_regions'], which RegionalFPS samples. flip_probability is a
+    Schedule over the optimizer steps; train.py sets global_step before every batch. For
+    fused_pcd_roi.
+    """
+    def __init__(self, env_id, roi_selection_mode, flip_probability):
+        self.active_regions_per_phase = ROI_SELECTIONS[env_id].active_regions_per_phase(roi_selection_mode)
+        self.flip_probability = flip_probability
+        self.global_step = 0
+
+    def __call__(self, batch):
+        obs = batch['obs']
+        # the number of the episode's phase switches at or before the observation
+        phase = (obs['switch_offsets'] <= 0).sum(-1)                    # (B, T)
+        active_regions_per_phase = self.active_regions_per_phase.to(phase.device)
+        flips = (torch.rand(phase.shape[0], 1, active_regions_per_phase.shape[-1], device=phase.device)
+                 < self.flip_probability(self.global_step))
+        active_regions = active_regions_per_phase[phase]                # (B, T, R)
+        flipped = (active_regions ^ flips) & (obs['num_region_points'] > 0)
+        obs['active_regions'] = torch.where(flipped.any(-1, keepdim=True), flipped, active_regions)
+        return batch
+
+
+class ShiftedPhaseSwitches:
+    """
+    Moves every phase switch of a sample's episode by one shift, drawn per sample uniformly from
+    -max_shift_steps to max_shift_steps (positive: later), so that an observation near a switch
+    can get the region set of the previous or the next phase: an ROI selection whose switch timing
+    is off. Before RegionalFPS, which reads the phase from the moved switches. Both observations
+    of a sample share the shift, so their phases keep their order.
+    """
+    def __init__(self, roi_selection_mode, max_shift_steps):
+        assert roi_selection_mode == "phased_roi_selection", \
+            "ShiftedPhaseSwitches moves phase switches, which only phased_roi_selection uses"
+        self.max_shift_steps = max_shift_steps
+
+    def __call__(self, batch):
+        switch_offsets = batch['obs']['switch_offsets']                 # (B, T, S)
+        shift = torch.randint(-self.max_shift_steps, self.max_shift_steps + 1,
+                              (switch_offsets.shape[0], 1, 1), device=switch_offsets.device)
+        batch['obs']['switch_offsets'] = switch_offsets + shift
+        return batch
 
 
 class GaussianFPS:
@@ -103,124 +155,6 @@ class GaussianFPS:
             # Subsample to final target size
             obs[key] = torch.gather(tensor, dim=2, index=gather_idx).to(torch.float32)
             
-        return batch
-
-
-class PointCloudFPS:
-    """
-    Farthest Point Sampling of a padded point cloud on the GPU, for the spatial_memory_pcd baseline.
-
-    The dataset hands over the full accumulated memory of every observation step, padded to a
-    fixed row count, together with num_valid_points.
-
-    The sampling itself is shared by every point-based representation and lives in
-    scene_representations/perception_utils.py, where the observation wrappers take it from
-    as well. This class contributes only what is specific to training: unpacking the observation
-    dict, batching the call, and the random_start_point that lets training see a different subset
-    of the same memory in every epoch while validation keeps one fixed subset.
-
-    Unlike GaussianFPS, every (batch, time) cloud is sampled independently, which comes for free by
-    flattening both dimensions into the batch dimension of a single pytorch3d call.
-    """
-    def __init__(self, num_points=1024, random_start_point=True):
-        self.num_points = num_points
-        self.random_start_point = random_start_point
-
-    def __call__(self, batch):
-        obs = batch['obs']
-        point_cloud = obs['point_cloud']                                # (B, T, num_pool_points, channels)
-        num_valid_points = obs.pop('num_valid_points')                  # (B, T), not needed afterwards
-        B, T, num_pool_points, channels = point_cloud.shape
-
-        sampled = farthest_point_downsample(
-            point_cloud.reshape(B * T, num_pool_points, channels),
-            self.num_points,
-            lengths=num_valid_points.reshape(B * T),                    # excludes the padding rows
-            random_start_point=self.random_start_point,
-        )
-        obs['point_cloud'] = sampled.view(B, T, self.num_points, channels)
-        return batch
-
-
-class RegionalFPS:
-    """
-    Farthest Point Sampling of every region's pool on its own, for fused_pcd_roi
-    (scene_representations/roi_selection/): the points_per_region of the env's RoiSelection in
-    each observation's phase, a short region repeating its points. Batching and
-    random_start_point as in PointCloudFPS.
-    """
-    def __init__(self, env_id, roi_selection_mode, num_points=1024, random_start_point=True):
-        self.points_per_region = ROI_SELECTIONS[env_id].points_per_region(roi_selection_mode, num_points)
-        self.random_start_point = random_start_point
-
-    def __call__(self, batch):
-        obs = batch['obs']
-        pools = obs['point_cloud']                                      # (B, T, R, P, channels)
-        num_region_points = obs.pop('num_region_points')                # (B, T, R)
-        # the number of the episode's phase switches at or before the observation
-        phase = (obs.pop('switch_offsets') <= 0).sum(-1)                # (B, T)
-        B, T, R, P, channels = pools.shape
-        sampled = regional_farthest_point_downsample(
-            pools.reshape(B * T, R, P, channels),
-            num_region_points.reshape(B * T, R),
-            self.points_per_region.to(pools.device)[phase.reshape(B * T)],
-            random_start_point=self.random_start_point,
-        )
-        obs['point_cloud'] = sampled.view(B, T, -1, channels)
-        return batch
-
-
-class RegionalFPSFlippedRegions:
-    """
-    RegionalFPS whose region set has each region switched in or out with flip_probability
-    (flip_regions): an ROI selection that misjudges regions. One draw per sample, shared by its
-    observations: a region misjudged at t-1 is misjudged at t too, and a phase switch between
-    them stays. The active regions share num_points equally (split_points). flip_probability is
-    a Schedule over the optimizer steps; train.py sets global_step before every batch. For
-    training.
-    """
-    def __init__(self, env_id, roi_selection_mode, flip_probability, num_points=1024, random_start_point=True):
-        self.active_regions_per_phase = ROI_SELECTIONS[env_id].points_per_region(roi_selection_mode, num_points) > 0
-        self.flip_probability = flip_probability
-        self.num_points = num_points
-        self.random_start_point = random_start_point
-        self.global_step = 0
-
-    def __call__(self, batch):
-        obs = batch['obs']
-        pools = obs['point_cloud']                                      # (B, T, R, P, channels)
-        num_region_points = obs.pop('num_region_points')                # (B, T, R)
-        # the number of the episode's phase switches at or before the observation
-        phase = (obs.pop('switch_offsets') <= 0).sum(-1)                # (B, T)
-        B, T, R, P, channels = pools.shape
-        flips = torch.rand(B, 1, R, device=pools.device) < self.flip_probability(self.global_step)
-        active_regions = flip_regions(self.active_regions_per_phase.to(pools.device)[phase], flips, num_region_points > 0)
-        sampled = regional_farthest_point_downsample(
-            pools.reshape(B * T, R, P, channels),
-            num_region_points.reshape(B * T, R),
-            split_points(active_regions.reshape(B * T, R), self.num_points),
-            random_start_point=self.random_start_point,
-        )
-        obs['point_cloud'] = sampled.view(B, T, -1, channels)
-        return batch
-
-
-class ShiftedPhaseSwitches:
-    """
-    Moves every phase switch of a sample's episode by one shift, drawn per sample uniformly from
-    -max_shift_steps to max_shift_steps (positive: later), so that an observation near a switch
-    can get the region set of the previous or the next phase: an ROI selection whose switch timing
-    is off. For training, before RegionalFPS, which reads the phase from the moved switches. Both
-    observations of a sample share the shift, so their phases keep their order.
-    """
-    def __init__(self, max_shift_steps):
-        self.max_shift_steps = max_shift_steps
-
-    def __call__(self, batch):
-        switch_offsets = batch['obs']['switch_offsets']                 # (B, T, S)
-        shift = torch.randint(-self.max_shift_steps, self.max_shift_steps + 1,
-                              (switch_offsets.shape[0], 1, 1), device=switch_offsets.device)
-        batch['obs']['switch_offsets'] = switch_offsets + shift
         return batch
 
 

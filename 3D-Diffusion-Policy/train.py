@@ -26,7 +26,7 @@ from hydra.core.hydra_config import HydraConfig
 from diffusion_policy_3d.policy.dp3 import DP3
 from diffusion_policy_3d.policy.gsplat_dp3 import GSplatDP3
 from diffusion_policy_3d.dataset.base_dataset import BaseDataset
-from diffusion_policy_3d.dataset.data_augmentations import compose_augmentations
+from diffusion_policy_3d.dataset.data_augmentations import compose_batch_transforms
 from diffusion_policy_3d.env_runner.base_runner import BaseRunner
 from diffusion_policy_3d.common.checkpoint_util import TopKCheckpointManager
 from diffusion_policy_3d.common.pytorch_util import dict_apply, optimizer_to
@@ -166,9 +166,9 @@ class TrainDP3Workspace:
                 # global_step (optimizer updates) is already at its correct value.
                 self.epoch += 1
 
-        # configure GPU augmentations
-        self.train_data_augmentations = compose_augmentations(cfg.scene_representation.train_data_augmentations)
-        self.val_data_augmentations = compose_augmentations(cfg.scene_representation.val_data_augmentations)
+        # the GPU transforms from a stored batch to the policy's input
+        self.train_batch_transforms = compose_batch_transforms(cfg, train=True)
+        self.val_batch_transforms = compose_batch_transforms(cfg, train=False)
 
         self.model.set_normalizer(normalizer)
         if cfg.training.use_ema:
@@ -243,12 +243,12 @@ class TrainDP3Workspace:
 
         # a fixed batch of training samples for the action MSE: the model trains on these samples
         # like on all others, this batch itself only evaluates. It is sampled with the validation
-        # augmentations: the same unperturbed points at every evaluation, so the metric measures
+        # transforms: the same unperturbed points at every evaluation, so the metric measures
         # the fit to the training data alone
         sample_indices = torch.randint(len(dataset), (cfg.dataloader.batch_size,)).tolist()
         train_sampling_batch = torch.utils.data.default_collate([dataset[i] for i in sample_indices])
         train_sampling_batch = dict_apply(train_sampling_batch, lambda x: x.to(device, non_blocking=True))
-        train_sampling_batch = self.val_data_augmentations(train_sampling_batch)
+        train_sampling_batch = self.val_batch_transforms(train_sampling_batch)
 
         # training loop
         for _ in range(self.epoch, cfg.training.num_epochs):
@@ -278,10 +278,11 @@ class TrainDP3Workspace:
                         h2d_end.record()
                     t1_1 = time.time()
 
-                    # augmentations, with the step count for those that change over training
-                    for augmentation in self.train_data_augmentations.transforms:
-                        augmentation.global_step = self.global_step
-                    batch = self.train_data_augmentations(batch)
+                    # augmentations and point sampling, with the step count for the augmentations
+                    # that change over training
+                    for transform in self.train_batch_transforms.transforms:
+                        transform.global_step = self.global_step
+                    batch = self.train_batch_transforms(batch)
                     t1_2 = time.time()
                     
                     # compute loss
@@ -405,7 +406,7 @@ class TrainDP3Workspace:
                             leave=False, mininterval=cfg.training.tqdm_interval_sec) as tepoch:
                         for batch_idx, batch in enumerate(tepoch):
                             batch = dict_apply(batch, lambda x: x.to(device, non_blocking=True))
-                            batch = self.val_data_augmentations(batch)
+                            batch = self.val_batch_transforms(batch)
                             
                             loss, loss_dict = policy.compute_loss(batch)
 

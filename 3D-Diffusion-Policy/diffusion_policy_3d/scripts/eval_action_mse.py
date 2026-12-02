@@ -37,7 +37,7 @@ from termcolor import cprint
 
 from train import TrainDP3Workspace
 from diffusion_policy_3d.dataset.base_dataset import BaseDataset
-from diffusion_policy_3d.dataset.data_augmentations import compose_augmentations
+from diffusion_policy_3d.dataset.data_augmentations import compose_batch_transforms
 from diffusion_policy_3d.common.pytorch_util import dict_apply
 
 from diffusion_policy_3d.common.config_resolvers import register_config_resolvers
@@ -70,8 +70,8 @@ def evaluate_action_mse(checkpoint_path: str, dataset_path: str,
     cprint(f"Dataset loaded: {len(dataset)} samples from {cfg.data.dataset_path}", "cyan")
     cprint(f"Training episodes: {np.nonzero(dataset.global_train_mask)[0].tolist()}", "cyan")
 
-    # ── Configure augmentations (train augmentations to model training distribution) ──
-    train_data_augmentations = compose_augmentations(cfg.scene_representation.train_data_augmentations)
+    # ── The training transforms (augmentations and point sampling), to model the training distribution ──
+    train_batch_transforms = compose_batch_transforms(cfg, train=True)
 
     # ── Configure policy ──
     device = torch.device(cfg.training.device)
@@ -92,7 +92,7 @@ def evaluate_action_mse(checkpoint_path: str, dataset_path: str,
             sample_indices = torch.randint(len(dataset), (batch_size,)).tolist()
             batch = torch.utils.data.default_collate([dataset[i] for i in sample_indices])
             batch = dict_apply(batch, lambda x: x.to(device, non_blocking=True))
-            batch = train_data_augmentations(batch)
+            batch = train_batch_transforms(batch)
 
             obs_dict = batch['obs']
             gt_action = batch['action']

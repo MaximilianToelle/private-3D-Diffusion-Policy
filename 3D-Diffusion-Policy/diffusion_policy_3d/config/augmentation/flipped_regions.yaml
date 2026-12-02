@@ -1,0 +1,8 @@
+# FlippedRegions: an ROI selection that misjudges regions. With R regions, 1 - (1 - p)^R of the
+# samples get a wrong region set: 15 % at p = 0.04 for stacking (4 regions). Validation and
+# rollouts keep the gripper rule. The experiment sets flip_probability, a Schedule from
+# dataset/data_augmentations.py. Needs fused_pcd_roi.
+_target_: diffusion_policy_3d.dataset.data_augmentations.FlippedRegions
+env_id: ${task.env_id}
+roi_selection_mode: ${scene_representation.roi_selection_mode}
+flip_probability: ???

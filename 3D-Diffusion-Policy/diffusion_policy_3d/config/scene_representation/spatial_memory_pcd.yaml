@@ -16,7 +16,7 @@ params:
   # The dataset stores, per frame, a farthest-point pool of this many points drawn once from the
   # full deduped memory (padded, with a per-frame valid count, while the memory is still smaller).
   # Farthest-point sampling down to num_points is a separate second stage: the PointCloudFPS
-  # augmentation does it batched on the GPU during training, and the observation wrapper runs
+  # point sampling does it batched on the GPU during training, and the observation wrapper runs
   # both stages per step at rollout. Farthest-point sampling costs time proportional to its
   # input: on the full Fast-FoundationStereo memory of HangMugFr3WristCamEnv-v1 (~91k points per
   # frame) one training batch took 669 ms, on this pool 12.5 ms, with the same per-body

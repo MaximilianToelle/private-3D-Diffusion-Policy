@@ -37,20 +37,16 @@ obs_wrapper_builder:
   scene_representation: ${scene_representation.params}
   dataset_path: ${data.dataset_path}
 
-# GPU augmentations from dataset/data_augmentations.py by name, applied in this order. A config
-# that inherits this one changes an augmentation through its name.
-# The dataset hands over the stored point pool of every observation step; reducing it to
-# num_points happens here, batched on the GPU (~10 ms per batch, against ~0.7 s when the
-# dataloader workers sample each cloud on the CPU).
-train_data_augmentations:
-  farthest_point_sampling:
-    _target_: diffusion_policy_3d.dataset.data_augmentations.PointCloudFPS
-    num_points: ${scene_representation.params.num_points}
-    random_start_point: true   # a different subset of the same pool in every epoch
-val_data_augmentations:
-  farthest_point_sampling:
-    _target_: diffusion_policy_3d.dataset.data_augmentations.PointCloudFPS
-    num_points: ${scene_representation.params.num_points}
-    random_start_point: false  # one fixed subset, so the val loss stays comparable
+# The point sampling from scene_representations/point_sampling.py. The dataset hands over the stored point
+# pool of every observation step; reducing it to num_points happens here, batched on the GPU
+# (~10 ms per batch, against ~0.7 s when the dataloader workers sample each cloud on the CPU).
+train_point_sampling:
+  _target_: diffusion_policy_3d.scene_representations.point_sampling.PointCloudFPS
+  num_points: ${scene_representation.params.num_points}
+  random_start_point: true   # a different subset of the same pool in every epoch
+val_point_sampling:
+  _target_: diffusion_policy_3d.scene_representations.point_sampling.PointCloudFPS
+  num_points: ${scene_representation.params.num_points}
+  random_start_point: false  # one fixed subset, so the val loss stays comparable
 
 callbacks: []

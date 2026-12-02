@@ -6,8 +6,10 @@ from diffusion_policy_3d.scene_representations.perception_utils import (
     backproject_to_world,
     cam2world_cv_from_extrinsic_cv,
     depth_to_meters,
+)
+from diffusion_policy_3d.scene_representations.fused_pcd import fused_pcd
+from diffusion_policy_3d.scene_representations.point_sampling import (
     farthest_point_downsample,
-    fused_pcd,
     regional_farthest_point_downsample,
 )
 from diffusion_policy_3d.scene_representations.roi_selection import ROI_SELECTIONS
@@ -35,8 +37,8 @@ class SingleStepPCDManiSkillDP3Wrapper(ManiSkillDP3BaseObsWrapper):
     direct sampling. It holds no per-episode state, so ``_reset_perception_state`` is left as
     the base no-op -- which is exactly what the spatial-memory wrapper next door adds.
 
-    Depth conversion, backprojection and downsampling all come from perception_utils.py, so
-    this wrapper contributes only what is specific to a live ManiSkill env.
+    Depth conversion and backprojection come from perception_utils.py, the downsampling from
+    point_sampling.py, so this wrapper contributes only what is specific to a live ManiSkill env.
     """
 
     def __init__(self, env, representation_space, agent_proprio_dim, cam_name, num_points, device):
@@ -156,12 +158,12 @@ class FusedPCDManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
     """
     Fused point-cloud wrapper (fused_pcd_dense / fused_pcd_sparse).
 
-    Fuses every camera of the current step with perception_utils.fused_pcd, the function
+    Fuses every camera of the current step with fused_pcd (fused_pcd.py), the function
     convert_to_fused_pcd_memmap.py builds the dataset with, and reduces the result to
     ``num_points`` by farthest-point sampling without a random start, as the validation path
-    of the PointCloudFPS augmentation does. Without a random start, sampling the dataset's
+    of the PointCloudFPS point sampling does. Without a random start, sampling the dataset's
     farthest-point pool returns the same points as sampling the whole cloud, so the wrapper skips
-    the pool (perception_utils.farthest_point_pool). With point_normals every point carries its
+    the pool (point_sampling.farthest_point_pool). With point_normals every point carries its
     unit surface normal as three more channels.
     """
 
@@ -206,7 +208,7 @@ class ROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
     Builds the region clouds of every camera of the current step with the env's RoiSelection
     (region_point_clouds, which convert_to_fused_pcd_memmap.py --variant roi builds the dataset
     with), from the env's ground-truth segmentation and actor poses, and samples them as the
-    validation path of the RegionalFPS augmentation does: points_per_region of the
+    validation path of the RegionalFPS point sampling does: points_per_region of the
     roi_selection_mode in the current phase, without a random start, which returns the same
     points as sampling the dataset's per-region farthest-point pools. The phase follows the
     executed gripper commands as in the converter and starts at 0 every reset. With point_normals

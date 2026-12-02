@@ -7,7 +7,8 @@
 #                          depth source, cameras, observation-wrapper builder, dataset class,
 #                          point sampling, its callbacks
 #   policy/                the network, its frame (representation_space), horizon, obs/action steps
-# and sets its name and its data (data.dataset_path, the train/validation split).
+# and sets its name and its data (the train/validation split). It may add
+# training augmentations from augmentation/ to train_augmentations.
 #
 # Every value is defined in exactly one file. The nodes the code builds from (dataset, shape_meta,
 # env_runner) are assembled below from references, so this file shows where each of their entries
@@ -17,9 +18,10 @@
 name: ???         # the experiment's name: run name and output folder
 exp_name: debug   # wandb group
 
-# The data an experiment trains on: dataset_path and the split are set by the experiment.
+# The data an experiment trains on: the split is set by the experiment.
 data:
-  dataset_path: ???
+  # datasets/<task>/<scene representation>[/<piece>]: a directory of datasets, one per recording
+  dataset_path: ${repo_root:}/datasets/${task.name}/${scene_representation.name}${task.dataset_subfolder}
   # Validation is ALWAYS every episode that is not trained on, for the validation loss and the
   # validation rollouts alike, so the two are never measured on different episodes.
   #   num_train_episodes: K    -> train on K seeded-random episodes, validate on ALL others.
@@ -37,6 +39,11 @@ data:
 
 # The scene representation's dataset class with its own arguments, reading the data above.
 dataset: ${merge:${data},${scene_representation.dataset}}
+
+# Random variations of the training samples (augmentation/), by name, applied in this order on the
+# GPU before the scene representation's point sampling. An experiment adds them through its
+# defaults list: - /augmentation@train_augmentations.<name>: <name>
+train_augmentations: {}
 
 # The policy's inputs and outputs: proprio and action in the policy's frame, and the scene
 # representation's observations.
@@ -69,7 +76,6 @@ env_runner:
   agent_proprio_dim: ${proprio_shape_meta.agent_proprio.shape[0]}
   n_obs_steps: ${policy.n_obs_steps}
   n_action_steps: ${policy.n_action_steps}
-  # the evaluation protocol, the same for every experiment
   eval_episodes: 20
   num_workers: 4     # processes rolling out the episodes in parallel, each with its own env and policy copy
   device: cuda:0
@@ -117,7 +123,7 @@ training:
   debug: False
   resume: True
   lr_scheduler: constant       # constant, constant_with_warmup, cosine
-  lr_warmup_steps: 3600      # 1% of training -> 90 traj, 180 gradient steps per epoch, 2000 epochs
+  lr_warmup_steps: 500       # read by constant_with_warmup and cosine only; DP3's value
   num_epochs: 2000
   gradient_accumulate_every: 1
   grad_clip_norm: 1.0         # max_norm for clip_grad_norm_; set to null to disable gradient clipping
@@ -144,7 +150,7 @@ logging:
   - dp3
 
 checkpoint:
-  save_ckpt: False # if True, save checkpoint every checkpoint_every
+  save_ckpt: True # save checkpoints every checkpoint_every
   topk:
     monitor_key: val_mean_success_rates
     mode: max

@@ -1,6 +1,8 @@
 # Stack three cubes in a fixed color order, green on red, then blue on green, and return home
 # (StackBlocksFr3Env-v1).
 
+name: stack_blocks
+dataset_subfolder: ""   # one directory of datasets for the task
 env_id: StackBlocksFr3Env-v1
 max_steps: 450   # the env's own limit; the demonstrations take 267-290 steps
 callbacks: []

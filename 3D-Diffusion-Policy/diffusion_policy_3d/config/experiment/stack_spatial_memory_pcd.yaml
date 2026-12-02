@@ -1,7 +1,7 @@
 # @package _global_
 # (an experiment sets keys at the top level of the config, like base.yaml)
 # DP3 on the wrist camera's points accumulated over the episode, on the stack task.
-# No stack dataset is converted for this scene representation yet, so the data stays ???.
+# No stack dataset is converted for this scene representation yet (datasets/stack/spatial_memory_pcd).
 defaults:
   - /base
   - /task: stack
