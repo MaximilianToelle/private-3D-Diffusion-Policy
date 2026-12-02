@@ -1,0 +1,33 @@
+# @package _global_
+# (an experiment sets keys at the top level of the config, like base.yaml)
+# DP3 with the xyzrgb encoder on the region-of-interest clouds fused from all cameras (fingers and
+# the three cubes, fused_pcd_roi), stacking three cubes, with absolute tcp poses as proprio and
+# actions (abs_ee_pose). Launch with the ROI selection mode:
+#   python train.py --config-name=experiment/stack_blocks_fused_pcd scene_representation.roi_selection_mode=static_roi_selection
+#   python train.py --config-name=experiment/stack_blocks_fused_pcd scene_representation.roi_selection_mode=phased_roi_selection
+defaults:
+  - /base
+  - /task: stack_blocks
+  - /scene_representation: fused_pcd_roi
+  - /policy: dp3
+  - _self_
+
+name: stack_blocks_fused_pcd
+
+policy:
+  representation_space: abs_ee_pose
+
+scene_representation:
+  point_colors: true   # the cubes differ only in color
+
+data:
+  # a directory of datasets, one per recording (chunk_0 ... chunk_4)
+  dataset_path: ${repo_root:}/datasets/stack_blocks/${scene_representation.name}
+  num_train_episodes: 200   # of 250
+
+training:
+  # 50 epochs of 200 episodes are ~22k gradient steps (batch 128): validation rollouts, validation
+  # loss and checkpoints at this interval show how the success rate develops
+  rollout_every: 50
+  val_every: 50
+  sample_every: 50
