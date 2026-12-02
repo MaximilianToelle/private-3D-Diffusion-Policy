@@ -250,12 +250,14 @@ class TrainDP3Workspace:
             if self.ema_model is not None:
                 self.ema_model.apply_torch_compile(compile_mode)
 
-        # pre-select a fixed random batch for action MSE tracking (never used for gradient steps)
-        # augmentations applied once here so the metric is fully deterministic across epochs
+        # a fixed batch of training samples for the action MSE: the model trains on these samples
+        # like on all others, this batch itself only evaluates. It is sampled with the validation
+        # augmentations: the same unperturbed points at every evaluation, so the metric measures
+        # the fit to the training data alone
         sample_indices = torch.randint(len(dataset), (cfg.dataloader.batch_size,)).tolist()
         train_sampling_batch = torch.utils.data.default_collate([dataset[i] for i in sample_indices])
         train_sampling_batch = dict_apply(train_sampling_batch, lambda x: x.to(device, non_blocking=True))
-        train_sampling_batch = self.train_data_augmentations(train_sampling_batch)
+        train_sampling_batch = self.val_data_augmentations(train_sampling_batch)
 
         # training loop
         for _ in range(self.epoch, cfg.training.num_epochs):
@@ -427,14 +429,14 @@ class TrainDP3Workspace:
             # run diffusion sampling on a training batch
             if ((self.epoch + 1) % cfg.training.sample_every) == 0:
                 with torch.no_grad():
-                    # use the fixed sampling batch (selected and augmented once before training)
+                    # use the fixed sampling batch (selected and sampled once before training)
                     obs_dict = train_sampling_batch['obs']
                     gt_action = train_sampling_batch['action']
                     
                     result = policy.predict_action(obs_dict)
                     pred_action = result['action_pred']
                     mse = torch.nn.functional.mse_loss(pred_action, gt_action)
-                    epoch_log['train_action_mse_error'] = mse.detach()
+                    epoch_log['train_action_mse'] = mse.detach()
                     del result
                     del pred_action
                     del mse
