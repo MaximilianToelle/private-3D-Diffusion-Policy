@@ -8,6 +8,7 @@ if __name__ == "__main__":
     os.chdir(ROOT_DIR)
 
 import os
+import subprocess
 import hydra
 import torch
 import torch.profiler
@@ -37,6 +38,16 @@ from diffusion_policy_3d.model.common.lr_scheduler import get_scheduler
 from diffusion_policy_3d.common.config_resolvers import register_config_resolvers
 
 register_config_resolvers()
+
+
+def dp3_code_version():
+    """The commit of this repository (the DP3 fork) and its uncommitted tracked files, which a run
+    records: wandb's own git entry is the outer repository's commit, not the fork's."""
+    repository = os.path.dirname(os.path.abspath(__file__))
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repository, text=True).strip()
+    status = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=repository, text=True)
+    return dict(dp3_commit=commit, dp3_uncommitted_files=[line[3:] for line in status.splitlines()])
+
 
 class TrainDP3Workspace:
     include_keys = ['global_step', 'epoch']
@@ -200,6 +211,8 @@ class TrainDP3Workspace:
             assert isinstance(env_runner, BaseRunner)
         
         cfg.logging.name = str(cfg.logging.name)
+        code_version = dp3_code_version()
+        cprint(f"[DP3 code] commit {code_version['dp3_commit']}, uncommitted: {code_version['dp3_uncommitted_files']}", "yellow")
         cprint("-----------------------------", "yellow")
         cprint(f"[WandB] group: {cfg.logging.group}", "yellow")
         cprint(f"[WandB] name: {cfg.logging.name}", "yellow")
@@ -214,7 +227,8 @@ class TrainDP3Workspace:
             {
                 "output_dir": self.output_dir,
                 "train_episode_indices": np.nonzero(dataset.global_train_mask)[0].tolist(), 
-                "val_episode_indices": np.nonzero(val_dataset.global_train_mask)[0].tolist(), 
+                "val_episode_indices": np.nonzero(val_dataset.global_train_mask)[0].tolist(),
+                **code_version,
             }
         )
 
