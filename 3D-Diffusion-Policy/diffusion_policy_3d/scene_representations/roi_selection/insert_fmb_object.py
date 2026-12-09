@@ -1,4 +1,4 @@
-"""ROI selection of the FMB insertion (InsertFmbObjectFr3Env-v1)."""
+"""ROI selection of the FMB insertion (InsertFmbObjectFr3Env-v1, InsertHeldFmbObjectFr3Env-v1)."""
 import numpy as np
 import sapien
 import trimesh

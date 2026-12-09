@@ -1,0 +1,13 @@
+# Insert an FMB piece, held between the closed fingers from the episode start, into its hole in
+# the peg board (InsertHeldFmbObjectFr3Env-v1): only the board pose and the piece's shift along
+# the pads vary. Launch as insert_fmb: task.piece=hexagon_medium_h100.
+defaults:
+  - insert_fmb
+  - _self_
+
+name: insert_fmb_held
+env_id: InsertHeldFmbObjectFr3Env-v1
+max_steps: 300   # the env's own limit; the demonstrations take 134-143 steps
+callbacks:   # no grasp, so no GraspDeviationCallback
+  - _target_: diffusion_policy_3d.env_runner.maniskill_callbacks.InsertionDeviationCallback
+    actor_name: piece

@@ -5,5 +5,6 @@ from diffusion_policy_3d.scene_representations.roi_selection.stack_blocks import
 # env id -> the task's RoiSelection
 ROI_SELECTIONS = {
     "InsertFmbObjectFr3Env-v1": InsertFmbObjectRoiSelection,
+    "InsertHeldFmbObjectFr3Env-v1": InsertFmbObjectRoiSelection,
     "StackBlocksFr3Env-v1": StackBlocksRoiSelection,
 }
