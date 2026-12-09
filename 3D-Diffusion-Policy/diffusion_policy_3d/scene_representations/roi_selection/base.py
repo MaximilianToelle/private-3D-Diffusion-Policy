@@ -39,6 +39,14 @@ def split_points(active_regions, num_points):
     return active_regions * (num_points // num_active + (rank < num_points % num_active))
 
 
+def flip_regions(active_regions, flips, available_regions):
+    """active_regions (..., R) with the regions of flips switched in or out: an ROI selection that
+    misjudges regions. Only available regions (with stored points) can be switched in; a
+    selection left empty keeps the original."""
+    flipped = (active_regions ^ flips) & available_regions
+    return torch.where(flipped.any(-1, keepdim=True), flipped, active_regions)
+
+
 class RoiSelection:
     SEGMENTED_REGIONS: dict
     ACTIVE_REGIONS_PER_PHASE: dict

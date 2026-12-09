@@ -1,3 +1,4 @@
+import numpy as np
 import torch
 from gym import spaces
 from torch.nn.utils.rnn import pad_sequence
@@ -13,6 +14,7 @@ from diffusion_policy_3d.scene_representations.point_sampling import (
     regional_farthest_point_downsample,
 )
 from diffusion_policy_3d.scene_representations.roi_selection import ROI_SELECTIONS
+from diffusion_policy_3d.scene_representations.roi_selection.base import flip_regions, split_points
 from diffusion_policy_3d.env.maniskill.observation_wrapper.maniskill_dp3_base_obs_wrapper import (
     ManiSkillDP3BaseObsWrapper,
 )
@@ -231,7 +233,13 @@ class ROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
         segmentation_id_to_name = {seg_id: body.name for seg_id, body in base_env.segmentation_id_map.items()}
         self.roi_selection = ROI_SELECTIONS[base_env.spec.id](base_env.spec.kwargs, segmentation_id_to_name, self.compute_device)
         self.points_per_region = self.roi_selection.points_per_region(roi_selection_mode, self.num_points).to(self.compute_device)
-        self.phase = 0
+        # test-time errors of the ROI selection (scripts/analyze_phase_switches.py); the defaults add none
+        self.switch_steps = []          # the step of each of the first switches, in place of the gripper rule
+        self.flip_probability = 0.0     # each region switched in or out with this probability (flip_regions)
+        self.flip_seed = 0              # the flips of policy call k come from the generator seeded (flip_seed, k)
+        self.steps_per_policy_call = 1  # n_action_steps, so that the observations of a policy call share their flips
+        self.stop_after_switch = None   # ends the episode at the gripper rule's crossing of this switch
+        self._reset_perception_state()
 
     def _perception_observation_space(self):
         return {
@@ -242,11 +250,23 @@ class ROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
 
     def _reset_perception_state(self):
         self.phase = 0
+        self.gripper_rule_phase = 0
+        self.gripper_rule_switch_steps = []   # the step each phase after the first starts at by the gripper rule
+        self.num_executed_actions = 0
 
     def step(self, action, observe=True):
         # the observation after this action already follows its gripper command, as in the converter
-        self.phase = self.roi_selection.next_phase(self.phase, float(action[-1]))
-        return super().step(action, observe)
+        gripper_rule_phase = self.roi_selection.next_phase(self.gripper_rule_phase, float(action[-1]))
+        self.num_executed_actions += 1
+        if gripper_rule_phase != self.gripper_rule_phase:
+            self.gripper_rule_switch_steps.append(self.num_executed_actions)
+        self.gripper_rule_phase = gripper_rule_phase
+        # the switches of switch_steps at their steps, the ones after them by the gripper rule
+        passed = sum(self.num_executed_actions >= step for step in self.switch_steps)
+        self.phase = passed if passed < len(self.switch_steps) else max(passed, gripper_rule_phase)
+        obs, reward, done, info = super().step(action, observe)
+        stop = self.stop_after_switch is not None and len(self.gripper_rule_switch_steps) > self.stop_after_switch
+        return obs, reward, done or stop, info
 
     def _get_perception_obs_dict(self, obs, step):
         depths_m, segmentations, intrinsics, cam2worlds_cv, normals_gl, rgbs = self._read_cameras(obs)
@@ -255,8 +275,15 @@ class ROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
             depths_m, segmentations, intrinsics, cam2worlds_cv, actor_poses, self.scene_representation["voxel_size"],
             normals_gl=normals_gl, rgbs=rgbs)
         num_region_points = torch.tensor([len(region_cloud) for region_cloud in region_clouds], device=self.compute_device)
+        points_per_region = self.points_per_region[self.phase]
+        if self.flip_probability > 0:
+            # policy call k reads the observations after actions k * n - 1 and k * n: both get draw k
+            policy_call = (self.num_executed_actions + self.steps_per_policy_call - 1) // self.steps_per_policy_call
+            flips = np.random.default_rng((self.flip_seed, policy_call)).random(len(points_per_region)) < self.flip_probability
+            active_regions = flip_regions(points_per_region > 0, torch.from_numpy(flips).to(self.compute_device), num_region_points > 0)
+            points_per_region = split_points(active_regions, self.num_points)
         return {
             'point_cloud': regional_farthest_point_downsample(
                 pad_sequence(region_clouds, batch_first=True).unsqueeze(0), num_region_points.unsqueeze(0),
-                self.points_per_region[self.phase].unsqueeze(0), random_start_point=False).squeeze(0),
+                points_per_region.unsqueeze(0), random_start_point=False).squeeze(0),
         }

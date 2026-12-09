@@ -3,6 +3,7 @@ import torch
 from pytorch3d.ops import sample_farthest_points, ball_query
 
 from diffusion_policy_3d.scene_representations.roi_selection import ROI_SELECTIONS
+from diffusion_policy_3d.scene_representations.roi_selection.base import flip_regions
 
 
 class Compose:
@@ -82,9 +83,7 @@ class FlippedRegions:
         active_regions_per_phase = self.active_regions_per_phase.to(phase.device)
         flips = (torch.rand(phase.shape[0], 1, active_regions_per_phase.shape[-1], device=phase.device)
                  < self.flip_probability(self.global_step))
-        active_regions = active_regions_per_phase[phase]                # (B, T, R)
-        flipped = (active_regions ^ flips) & (obs['num_region_points'] > 0)
-        obs['active_regions'] = torch.where(flipped.any(-1, keepdim=True), flipped, active_regions)
+        obs['active_regions'] = flip_regions(active_regions_per_phase[phase], flips, obs['num_region_points'] > 0)   # (B, T, R)
         return batch
 
 
