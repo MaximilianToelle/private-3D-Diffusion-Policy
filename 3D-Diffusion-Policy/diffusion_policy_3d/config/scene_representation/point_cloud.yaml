@@ -13,11 +13,16 @@ point_normals: false
 # them (use_pc_color); only the fused_pcd_roi datasets of recordings with rgb store colors
 point_colors: false
 
+# What the policy consumes, sampled per training batch / live obs from the points the dataset
+# stores per frame (params.num_pool_points), so the same dataset serves any num_points up to that
+# and num_points is not part of the params the dataset is stamped with.
+num_points: 1024
+
 # The policy's observation of the scene.
 shape_meta:
   point_cloud:
     shape:
-      - ${scene_representation.params.num_points}
+      - ${scene_representation.num_points}
       - ${eval:'3 + 3 * ${scene_representation.point_normals} + 3 * ${scene_representation.point_colors}'}
     type: point_cloud
 obs_key_aliases: {}
@@ -35,6 +40,7 @@ obs_wrapper_builder:
   representation_space: ${policy.representation_space}
   agent_proprio_dim: ${proprio_shape_meta.agent_proprio.shape[0]}
   scene_representation: ${scene_representation.params}
+  num_points: ${scene_representation.num_points}
   dataset_path: ${data.dataset_path}
 
 # The point sampling from scene_representations/point_sampling.py. The dataset hands over the stored point
@@ -42,11 +48,11 @@ obs_wrapper_builder:
 # (~10 ms per batch, against ~0.7 s when the dataloader workers sample each cloud on the CPU).
 train_point_sampling:
   _target_: diffusion_policy_3d.scene_representations.point_sampling.PointCloudFPS
-  num_points: ${scene_representation.params.num_points}
+  num_points: ${scene_representation.num_points}
   random_start_point: true   # a different subset of the same pool in every epoch
 val_point_sampling:
   _target_: diffusion_policy_3d.scene_representations.point_sampling.PointCloudFPS
-  num_points: ${scene_representation.params.num_points}
+  num_points: ${scene_representation.num_points}
   random_start_point: false  # one fixed subset, so the val loss stays comparable
 
 callbacks: []

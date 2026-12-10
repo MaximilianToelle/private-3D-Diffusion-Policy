@@ -13,7 +13,6 @@ name: single_step_pcd
 # the observation-wrapper builder asserts they equal the stamp. Editing them after converting
 # fails loudly: reconvert or revert.
 params:
-  num_points: 1024            # what the policy consumes, sampled per training batch / live obs
   # Stored per frame: a farthest-point pool of this many of the frame's tracked points, or all of
   # them while there are fewer (padded, with a per-frame valid count). Sampling it down to
   # num_points is the same second stage as in the spatial-memory baseline, PointCloudFPS per

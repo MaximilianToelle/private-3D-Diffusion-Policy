@@ -170,11 +170,11 @@ class FusedPCDManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
     """
 
     def __init__(self, env, representation_space, agent_proprio_dim, video_cam_name, scene_representation,
-                 segmented_body_names, point_normals, device):
+                 num_points, segmented_body_names, point_normals, device):
         # Perception params must be set BEFORE super().__init__() (which calls
         # _perception_observation_space, reading self.num_points).
         self.scene_representation = scene_representation
-        self.num_points = scene_representation["num_points"]
+        self.num_points = num_points
         self.point_normals = point_normals
 
         # fused_pcd computes the normals also when the policy does not read them
@@ -218,11 +218,11 @@ class ROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
     """
 
     def __init__(self, env, representation_space, agent_proprio_dim, video_cam_name, scene_representation,
-                 roi_selection_mode, point_normals, point_colors, device):
+                 num_points, roi_selection_mode, point_normals, point_colors, device):
         # Perception params must be set BEFORE super().__init__() (which calls
         # _perception_observation_space, reading self.num_points).
         self.scene_representation = scene_representation
-        self.num_points = scene_representation["num_points"]
+        self.num_points = num_points
         self.point_normals = point_normals
         self.point_colors = point_colors
 

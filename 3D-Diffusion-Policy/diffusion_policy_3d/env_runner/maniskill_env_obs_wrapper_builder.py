@@ -107,11 +107,12 @@ def single_step_pcd(
     agent_proprio_dim,
     cam_name,
     scene_representation,
+    num_points,
     dataset_path,
 ):
     """
-    Point-cloud perception head without memory: the current frame's cloud, sampled down to the
-    num_points of config/scene_representation/single_step_pcd.yaml (asserted against the
+    Point-cloud perception head without memory: the current frame's cloud, sampled down to
+    num_points (params of config/scene_representation/single_step_pcd.yaml asserted against the
     datasets' stamp like the spatial-memory head below).
 
     NOTE: relative_ee_pose is not yet supported for point clouds — RelativeEEControlWrapper
@@ -129,7 +130,7 @@ def single_step_pcd(
         representation_space,
         agent_proprio_dim=agent_proprio_dim,
         cam_name=cam_name,
-        num_points=composed["num_points"],
+        num_points=num_points,
         device=device,
     )
 
@@ -144,6 +145,7 @@ def fused_pcd(
     agent_proprio_dim,
     video_cam_name,
     scene_representation,
+    num_points,
     point_normals,
     dataset_path,
 ):
@@ -171,6 +173,7 @@ def fused_pcd(
         agent_proprio_dim=agent_proprio_dim,
         video_cam_name=video_cam_name,
         scene_representation=composed,
+        num_points=num_points,
         segmented_body_names=composed["segmented_robot_links"] + list(moving_actors.pop()),
         point_normals=point_normals,
         device=device,
@@ -187,6 +190,7 @@ def roi_pcd(
     agent_proprio_dim,
     video_cam_name,
     scene_representation,
+    num_points,
     roi_selection_mode,
     point_normals,
     point_colors,
@@ -218,6 +222,7 @@ def roi_pcd(
         agent_proprio_dim=agent_proprio_dim,
         video_cam_name=video_cam_name,
         scene_representation=composed,
+        num_points=num_points,
         roi_selection_mode=roi_selection_mode,
         point_normals=point_normals,
         point_colors=point_colors,
@@ -235,6 +240,7 @@ def spatial_memory_pcd(
     agent_proprio_dim,
     cam_name,
     scene_representation,
+    num_points,
     dataset_path,
 ):
     """
@@ -277,7 +283,7 @@ def spatial_memory_pcd(
         # Not a mapper parameter: the mapper accumulates the full memory and the wrapper samples
         # it down per step to the num_points the PointCloudFPS point sampling draws from every
         # training batch.
-        num_points=composed["num_points"],
+        num_points=num_points,
     )
     return env
 

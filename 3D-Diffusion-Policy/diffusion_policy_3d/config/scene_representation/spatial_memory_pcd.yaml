@@ -12,7 +12,6 @@ name: spatial_memory_pcd
 # -- the dataset was recorded with these values (e.g. voxel size), so evaluating with different
 # ones would be silently invalid. Editing them after converting fails loudly: reconvert or revert.
 params:
-  num_points: 1024            # what the policy consumes, sampled per training batch / live obs
   # The dataset stores, per frame, a farthest-point pool of this many points drawn once from the
   # full deduped memory (padded, with a per-frame valid count, while the memory is still smaller).
   # Farthest-point sampling down to num_points is a separate second stage: the PointCloudFPS
