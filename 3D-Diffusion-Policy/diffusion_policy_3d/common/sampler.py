@@ -80,7 +80,9 @@ def train_episode_mask(n_episodes, num_train_episodes, seed=0):
 
     num_train_episodes=None trains on all episodes (empty validation). Asking for more
     episodes than the dataset holds is an error, never a silent cap. Shared by every
-    maniskill dataset so all baselines split identically for the same seed.
+    maniskill dataset so all baselines split identically for the same seed. The training
+    episodes are the first num_train_episodes of one seeded permutation, so for the same seed
+    a smaller training set lies inside every larger one.
     """
     if num_train_episodes is None:
         return np.ones(n_episodes, dtype=bool)
@@ -89,7 +91,7 @@ def train_episode_mask(n_episodes, num_train_episodes, seed=0):
         f"{n_episodes} episodes"
     )
     rng = np.random.default_rng(seed=seed)
-    train_idxs = rng.choice(n_episodes, size=int(num_train_episodes), replace=False)
+    train_idxs = rng.permutation(n_episodes)[:int(num_train_episodes)]
     train_mask = np.zeros(n_episodes, dtype=bool)
     train_mask[train_idxs] = True
     return train_mask
