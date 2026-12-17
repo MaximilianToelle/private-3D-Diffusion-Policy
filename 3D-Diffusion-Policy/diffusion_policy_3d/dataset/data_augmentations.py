@@ -71,8 +71,8 @@ class FlippedRegions:
     Schedule over the optimizer steps; train.py sets global_step before every batch. For
     fused_pcd_roi.
     """
-    def __init__(self, env_id, roi_selection_mode, flip_probability):
-        self.active_regions_per_phase = ROI_SELECTIONS[env_id].active_regions_per_phase(roi_selection_mode)
+    def __init__(self, roi_selection, roi_selection_mode, flip_probability):
+        self.active_regions_per_phase = ROI_SELECTIONS[roi_selection].active_regions_per_phase(roi_selection_mode)
         self.flip_probability = flip_probability
         self.global_step = 0
 

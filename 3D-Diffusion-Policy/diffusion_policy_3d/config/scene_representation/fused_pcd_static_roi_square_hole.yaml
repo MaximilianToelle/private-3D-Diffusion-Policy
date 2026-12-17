@@ -1,0 +1,8 @@
+# fused_pcd_static_roi with a square instead of a circular hole region
+# (InsertFmbObjectSquareHoleRoiSelection).
+defaults:
+  - fused_pcd_static_roi
+  - _self_
+
+name: fused_pcd_roi_square_hole   # its own dataset
+roi_selection: insert_fmb_square_hole

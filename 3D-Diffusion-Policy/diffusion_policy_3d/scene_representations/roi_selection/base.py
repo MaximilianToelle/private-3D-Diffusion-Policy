@@ -7,6 +7,8 @@ A task's subclass names its regions and its phases:
                               active regions share num_points equally, so the bodies of one
                               region (the two fingers) share one region's points.
     ACTIVE_REGIONS_PER_PHASE  phase name -> the regions that get points in that phase.
+    FIXED_POINTS              region name -> its number of points, for a region that does not share
+                              num_points equally.
 
 Two modes: phased_roi_selection gives points to the active regions of the current phase,
 static_roi_selection to every region in every phase. The phase follows the gripper command
@@ -31,14 +33,6 @@ from diffusion_policy_3d.scene_representations.perception_utils import fuse_came
 ROI_SELECTION_MODES = ("static_roi_selection", "phased_roi_selection")
 
 
-def split_points(active_regions, num_points):
-    """(..., R) points per region: num_points split equally over the active regions of each
-    selection (..., R), the remainder to the first ones, 0 for the others."""
-    num_active = active_regions.sum(-1, keepdim=True)
-    rank = active_regions.cumsum(-1) - 1
-    return active_regions * (num_points // num_active + (rank < num_points % num_active))
-
-
 def flip_regions(active_regions, flips, available_regions):
     """active_regions (..., R) with the regions of flips switched in or out: an ROI selection that
     misjudges regions. Only available regions (with stored points) can be switched in; a
@@ -50,6 +44,7 @@ def flip_regions(active_regions, flips, available_regions):
 class RoiSelection:
     SEGMENTED_REGIONS: dict
     ACTIVE_REGIONS_PER_PHASE: dict
+    FIXED_POINTS: dict = {}
 
     def __init__(self, env_kwargs: dict, segmentation_id_to_name: dict, device):
         """env_kwargs: the env's gymnasium.make arguments, for a task whose regions depend on them
@@ -85,11 +80,24 @@ class RoiSelection:
         return np.array(phases)
 
     @classmethod
+    def split_points(cls, active_regions: torch.Tensor, num_points: int) -> torch.Tensor:
+        """(..., R) points per region of each selection active_regions (..., R): the active regions
+        of FIXED_POINTS get theirs, the other active ones share the rest of num_points equally,
+        the remainder to the first ones, 0 for the others."""
+        fixed_points = torch.tensor([cls.FIXED_POINTS.get(region, 0) for region in cls.SEGMENTED_REGIONS], device=active_regions.device)
+        fixed = active_regions * fixed_points
+        sharing = active_regions & (fixed_points == 0)
+        num_shared = num_points - fixed.sum(-1, keepdim=True)
+        num_sharing = sharing.sum(-1, keepdim=True)
+        rank = sharing.cumsum(-1) - 1
+        return fixed + sharing * (num_shared // num_sharing + (rank < num_shared % num_sharing))
+
+    @classmethod
     def points_per_region(cls, roi_selection_mode: str, num_points: int) -> torch.Tensor:
-        """(phases, regions): num_points split equally (split_points) over the regions active in
+        """(phases, regions): num_points split (split_points) over the regions active in
         each phase (phased_roi_selection) or over all regions in every phase
         (static_roi_selection)."""
-        return split_points(cls.active_regions_per_phase(roi_selection_mode), num_points)
+        return cls.split_points(cls.active_regions_per_phase(roi_selection_mode), num_points)
 
     @classmethod
     def active_regions_per_phase(cls, roi_selection_mode: str) -> torch.Tensor:
@@ -109,20 +117,21 @@ class RoiSelection:
         normal (with normals_gl) and the color (with rgbs). Per camera: depth (H, W) in meters, 0
         invalid; segmentation (H, W); intrinsic (3, 3); cam2world_cv (4, 4); normal (H, W, 3) in
         the OpenGL camera frame; rgb (H, W, 3) in [0, 1]. actor_poses: actor name -> [x, y, z, qw,
-        qx, qy, qz], for crop_regions. Only the pixels of the regions' bodies are backprojected,
-        crop_regions drops points, and one point is kept per voxel and segmented body."""
+        qx, qy, qz], for assign_regions. Only the pixels of the regions' bodies are backprojected,
+        assign_regions drops or moves points, and one point is kept per voxel and segmented body."""
         pixel_masks = [self.region_of_segmentation_id[segmentation] >= 0 for segmentation in segmentations]
         cloud, segmentation_ids = fuse_cameras(depths_m, segmentations, intrinsics, cam2worlds_cv, pixel_masks, normals_gl, rgbs)
-        regions = self.region_of_segmentation_id[segmentation_ids]
-        kept = self.crop_regions(cloud[:, :3], regions, actor_poses)
+        regions = self.assign_regions(cloud[:, :3], self.region_of_segmentation_id[segmentation_ids], actor_poses)
+        kept = regions >= 0
         cloud, segmentation_ids, regions = cloud[kept], segmentation_ids[kept], regions[kept]
         kept = voxel_downsample_nearest_to_center(cloud[:, :3], voxel_size, segmentation_ids)
         cloud, regions = cloud[kept], regions[kept]
         return [cloud[regions == region] for region in range(len(self.SEGMENTED_REGIONS))]
 
-    def crop_regions(self, points, regions, actor_poses) -> torch.Tensor:
-        """Which points (P,) to keep, given the region of each (P,): all, unless a task crops a region."""
-        return torch.ones_like(regions, dtype=torch.bool)
+    def assign_regions(self, points, regions, actor_poses) -> torch.Tensor:
+        """The region (P,) of each point, -1 to drop it, given the region (P,) of its body: the same,
+        unless a task crops a region or splits a body over two."""
+        return regions
 
     @classmethod
     def dataset_stamp(cls) -> dict:

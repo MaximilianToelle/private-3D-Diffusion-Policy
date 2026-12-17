@@ -1,5 +1,5 @@
 # Region-of-interest selection (scene_representations/roi_selection/): the regions of the task's
-# RoiSelection (by env id), each with its own stored farthest-point pool of
+# RoiSelection (roi_selection), each with its own stored farthest-point pool of
 # num_pool_points // (number of regions). The regions, the phases and the phase rule live in the
 # task's RoiSelection. NOTE: an inheritance parent of fused_pcd_static_roi and fused_pcd_phased_roi,
 # which set the roi_selection_mode; never selected directly as scene_representation=.
@@ -8,6 +8,9 @@ defaults:
   - _self_
 
 name: fused_pcd_roi   # the dataset, the same for both modes
+
+# key of ROI_SELECTIONS (roi_selection/__init__.py): the task's own regions, or a variant of them
+roi_selection: ${task.env_id}
 
 # phased_roi_selection: the active regions of the current phase; static_roi_selection: all
 # regions throughout. Acts only where num_points are sampled, so both modes train on the same
@@ -19,6 +22,7 @@ dataset:
 
 obs_wrapper_builder:
   _target_: diffusion_policy_3d.env_runner.maniskill_env_obs_wrapper_builder.roi_pcd
+  roi_selection: ${scene_representation.roi_selection}
   roi_selection_mode: ${scene_representation.roi_selection_mode}
   point_colors: ${scene_representation.point_colors}
 
@@ -26,9 +30,9 @@ obs_wrapper_builder:
 # point_cloud.yaml
 train_point_sampling:
   _target_: diffusion_policy_3d.scene_representations.point_sampling.RegionalFPS
-  env_id: ${task.env_id}
+  roi_selection: ${scene_representation.roi_selection}
   roi_selection_mode: ${scene_representation.roi_selection_mode}
 val_point_sampling:
   _target_: diffusion_policy_3d.scene_representations.point_sampling.RegionalFPS
-  env_id: ${task.env_id}
+  roi_selection: ${scene_representation.roi_selection}
   roi_selection_mode: ${scene_representation.roi_selection_mode}

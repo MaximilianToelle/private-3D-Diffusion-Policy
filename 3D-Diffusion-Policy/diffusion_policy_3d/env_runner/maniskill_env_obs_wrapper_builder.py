@@ -191,6 +191,7 @@ def roi_pcd(
     video_cam_name,
     scene_representation,
     num_points,
+    roi_selection,
     roi_selection_mode,
     point_normals,
     point_colors,
@@ -199,7 +200,7 @@ def roi_pcd(
     """
     Region-of-interest perception head (config/scene_representation/fused_pcd_roi.yaml): the
     per-region pools of convert_to_fused_pcd_memmap.py --variant roi (stamp asserted, and the
-    env's RoiSelection.dataset_stamp against the one the datasets were converted with), sampled
+    RoiSelection's dataset_stamp against the one the datasets were converted with), sampled
     by the roi_selection_mode. video_cam_name only picks the camera of the evaluation videos.
     """
     assert representation_space in ("abs_joint_pos", "abs_ee_pose"), (
@@ -210,11 +211,11 @@ def roi_pcd(
     assert base_env.unwrapped.depth_mode == "gt", (
         "the ROI point-cloud wrapper reads the renderer's ground-truth depth only, not a depth_mode's")
     composed = scene_representation_of_datasets(base_env, scene_representation, dataset_path)
-    roi_selection_stamp = ROI_SELECTIONS[base_env.unwrapped.spec.id].dataset_stamp()
+    roi_selection_stamp = ROI_SELECTIONS[roi_selection].dataset_stamp()
     for path in discover_dataset_paths(dataset_path):
         assert dataset_attrs(path).get("roi_selection") == roi_selection_stamp, (
             f"{path} was converted with the ROI selection {dataset_attrs(path).get('roi_selection')}, "
-            f"the env's is {roi_selection_stamp} -- reconvert the dataset or revert the RoiSelection.")
+            f"the config's is {roi_selection_stamp} -- reconvert the dataset or revert the RoiSelection.")
 
     return ROIManiSkillDP3Wrapper(
         base_env,
@@ -223,6 +224,7 @@ def roi_pcd(
         video_cam_name=video_cam_name,
         scene_representation=composed,
         num_points=num_points,
+        roi_selection=roi_selection,
         roi_selection_mode=roi_selection_mode,
         point_normals=point_normals,
         point_colors=point_colors,

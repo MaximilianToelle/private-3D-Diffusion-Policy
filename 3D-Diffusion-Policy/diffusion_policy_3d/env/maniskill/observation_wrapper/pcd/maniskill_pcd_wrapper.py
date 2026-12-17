@@ -14,7 +14,7 @@ from diffusion_policy_3d.scene_representations.point_sampling import (
     regional_farthest_point_downsample,
 )
 from diffusion_policy_3d.scene_representations.roi_selection import ROI_SELECTIONS
-from diffusion_policy_3d.scene_representations.roi_selection.base import flip_regions, split_points
+from diffusion_policy_3d.scene_representations.roi_selection.base import flip_regions
 from diffusion_policy_3d.env.maniskill.observation_wrapper.maniskill_dp3_base_obs_wrapper import (
     ManiSkillDP3BaseObsWrapper,
 )
@@ -218,7 +218,7 @@ class ROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
     """
 
     def __init__(self, env, representation_space, agent_proprio_dim, video_cam_name, scene_representation,
-                 num_points, roi_selection_mode, point_normals, point_colors, device):
+                 num_points, roi_selection, roi_selection_mode, point_normals, point_colors, device):
         # Perception params must be set BEFORE super().__init__() (which calls
         # _perception_observation_space, reading self.num_points).
         self.scene_representation = scene_representation
@@ -231,7 +231,7 @@ class ROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
 
         base_env = self.env.unwrapped
         segmentation_id_to_name = {seg_id: body.name for seg_id, body in base_env.segmentation_id_map.items()}
-        self.roi_selection = ROI_SELECTIONS[base_env.spec.id](base_env.spec.kwargs, segmentation_id_to_name, self.compute_device)
+        self.roi_selection = ROI_SELECTIONS[roi_selection](base_env.spec.kwargs, segmentation_id_to_name, self.compute_device)
         self.points_per_region = self.roi_selection.points_per_region(roi_selection_mode, self.num_points).to(self.compute_device)
         # test-time errors of the ROI selection (scripts/analyze_phase_switches.py); the defaults add none
         self.switch_steps = []          # the step of each of the first switches, in place of the gripper rule
@@ -281,7 +281,7 @@ class ROIManiSkillDP3Wrapper(ObservedStepRenderingWrapper):
             policy_call = (self.num_executed_actions + self.steps_per_policy_call - 1) // self.steps_per_policy_call
             flips = np.random.default_rng((self.flip_seed, policy_call)).random(len(points_per_region)) < self.flip_probability
             active_regions = flip_regions(points_per_region > 0, torch.from_numpy(flips).to(self.compute_device), num_region_points > 0)
-            points_per_region = split_points(active_regions, self.num_points)
+            points_per_region = self.roi_selection.split_points(active_regions, self.num_points)
         return {
             'point_cloud': regional_farthest_point_downsample(
                 pad_sequence(region_clouds, batch_first=True).unsqueeze(0), num_region_points.unsqueeze(0),

@@ -1,0 +1,8 @@
+# fused_pcd_static_roi with 128 points on the board around the hole region
+# (InsertFmbObjectCoarseBoardRoiSelection).
+defaults:
+  - fused_pcd_static_roi
+  - _self_
+
+name: fused_pcd_roi_coarse_board   # its own dataset
+roi_selection: insert_fmb_coarse_board

@@ -29,9 +29,9 @@ env_runner:
   eval_episodes: 50   # every held-out episode
 
 training:
-  # 25 epochs of 450 episodes are 17.5k gradient steps (batch 128): validation rollouts, validation
+  # 10 epochs of 450 episodes are 7k gradient steps (batch 128): validation rollouts, validation
   # loss and checkpoints at this interval show where the held-out success peaks
-  num_epochs: 400
-  rollout_every: 25
-  val_every: 25
-  sample_every: 25
+  num_epochs: 200
+  rollout_every: 10
+  val_every: 10
+  sample_every: 10

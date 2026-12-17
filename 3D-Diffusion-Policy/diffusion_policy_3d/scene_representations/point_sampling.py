@@ -16,7 +16,6 @@ from pytorch3d.ops.utils import masked_gather
 from torch.nn.utils.rnn import pad_sequence
 
 from diffusion_policy_3d.scene_representations.roi_selection import ROI_SELECTIONS
-from diffusion_policy_3d.scene_representations.roi_selection.base import split_points
 
 
 def farthest_point_downsample(points, num_points, lengths=None, random_start_point=True):
@@ -146,13 +145,14 @@ class PointCloudFPS:
 class RegionalFPS:
     """
     Farthest Point Sampling of every region's pool on its own, for fused_pcd_roi
-    (scene_representations/roi_selection/): num_points split equally (split_points) over the
-    active regions of the env's RoiSelection in each observation's phase, or over
+    (scene_representations/roi_selection/): num_points split (split_points) over the
+    active regions of the RoiSelection in each observation's phase, or over
     obs['active_regions'] where a training augmentation (FlippedRegions) set them; a short region
     repeats its points. Batching and random_start_point as in PointCloudFPS.
     """
-    def __init__(self, env_id, roi_selection_mode, num_points=1024, random_start_point=True):
-        self.active_regions_per_phase = ROI_SELECTIONS[env_id].active_regions_per_phase(roi_selection_mode)
+    def __init__(self, roi_selection, roi_selection_mode, num_points=1024, random_start_point=True):
+        self.roi_selection = ROI_SELECTIONS[roi_selection]
+        self.active_regions_per_phase = self.roi_selection.active_regions_per_phase(roi_selection_mode)
         self.num_points = num_points
         self.random_start_point = random_start_point
 
@@ -169,7 +169,7 @@ class RegionalFPS:
         sampled = regional_farthest_point_downsample(
             pools.reshape(B * T, R, P, channels),
             num_region_points.reshape(B * T, R),
-            split_points(active_regions.reshape(B * T, R), self.num_points),
+            self.roi_selection.split_points(active_regions.reshape(B * T, R), self.num_points),
             random_start_point=self.random_start_point,
         )
         obs['point_cloud'] = sampled.view(B, T, -1, channels)
