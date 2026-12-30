@@ -81,6 +81,7 @@ class PointCloudMemmapDataset(MultiMemmapDataset):
             num_train_episodes=None,
             held_out_start_yaw_deg=None,
             held_out_dataset_path=None,
+            hole_pose_split=None,
             point_normals=False,
             point_colors=False,
             region_pools=False,
@@ -111,6 +112,7 @@ class PointCloudMemmapDataset(MultiMemmapDataset):
             num_train_episodes=num_train_episodes,
             held_out_start_yaw_deg=held_out_start_yaw_deg,
             held_out_dataset_path=held_out_dataset_path,
+            hole_pose_split=hole_pose_split,
         )
 
         # Datasets converted with different scene-representation params must not be mixed, for

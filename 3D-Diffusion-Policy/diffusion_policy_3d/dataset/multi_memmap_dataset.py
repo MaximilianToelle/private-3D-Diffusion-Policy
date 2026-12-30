@@ -179,6 +179,7 @@ class MultiMemmapDataset(BaseDataset):
         num_train_episodes=None,
         held_out_start_yaw_deg=None,
         held_out_dataset_path=None,
+        hole_pose_split=None,
     ):
         super().__init__()
         self.n_obs_steps = n_obs_steps
@@ -219,7 +220,19 @@ class MultiMemmapDataset(BaseDataset):
         # lies inside the band and trains on all others (unseen rotations).
         # held_out_dataset_path, one of the datasets, instead validates on all its episodes and
         # trains on all episodes of the others (an unseen object).
-        if held_out_dataset_path is not None:
+        # hole_pose_split instead splits by the hole pose of the FMB insertion
+        # (dataset/hole_pose_split.py), the only split that can leave episodes out of both.
+        global_val_mask = None
+        if hole_pose_split is not None:
+            assert num_train_episodes is None and held_out_start_yaw_deg is None and held_out_dataset_path is None, \
+                "hole_pose_split replaces num_train_episodes, held_out_start_yaw_deg and held_out_dataset_path, set them to null"
+            from diffusion_policy_3d.dataset.hole_pose_split import split_by_hole_pose  # loads the ManiSkill envs
+            start_poses = {key: self.episode_start_poses(key) for key in self.actor_keys}
+            distinct_starts = np.unique(np.concatenate(list(start_poses.values()), axis=1).round(6), axis=0)
+            assert len(distinct_starts) == self.total_episodes, "two episodes have the same start state"
+            global_train_mask, global_val_mask = split_by_hole_pose(
+                start_poses['actor_pose_board'], recorded_env(self.dataset_paths[0])['env_kwargs']['piece'], seed, **hole_pose_split)
+        elif held_out_dataset_path is not None:
             assert num_train_episodes is None and held_out_start_yaw_deg is None, \
                 "held_out_dataset_path replaces num_train_episodes and held_out_start_yaw_deg, set them to null"
             assert held_out_dataset_path in self.dataset_paths, \
@@ -237,7 +250,8 @@ class MultiMemmapDataset(BaseDataset):
                 n_episodes=self.total_episodes,
                 num_train_episodes=num_train_episodes,
                 seed=seed)
-        global_val_mask = ~global_train_mask
+        if global_val_mask is None:
+            global_val_mask = ~global_train_mask
         # unlike global_train_mask, get_validation_dataset leaves this one as it is
         self.training_episode_mask = global_train_mask
         self.global_val_mask = global_val_mask
@@ -276,15 +290,17 @@ class MultiMemmapDataset(BaseDataset):
               f"{self.total_episodes} total episodes, "
               f"{sum(self._sampler_lengths)} training samples")
 
+    def episode_start_poses(self, actor_key: str) -> np.ndarray:
+        """Pose (episodes, 7) of the actor (actor_pose_<name>) at the first step of every episode, in
+        global episode order."""
+        return np.concatenate([buf[actor_key][np.concatenate([[0], buf.episode_ends[:-1]]).astype(int)]
+                               for buf in self.replay_buffers])
+
     def episode_start_yaws_deg(self, actor_key: str) -> np.ndarray:
-        """Yaw of the actor (actor_pose_<name>) at the first step of every episode, in global
-        episode order. The actor stands upright at the start, so its rotation is one about z."""
-        start_yaws = []
-        for buf in self.replay_buffers:
-            episode_starts = np.concatenate([[0], buf.episode_ends[:-1]]).astype(int)
-            quaternions = np.array(buf[actor_key][episode_starts, 3:7])  # w, x, y, z
-            start_yaws.append(np.degrees(2 * np.arctan2(quaternions[:, 3], quaternions[:, 0])))
-        return (np.concatenate(start_yaws) + 180) % 360 - 180
+        """Yaw of the actor at the first step of every episode, in global episode order. The actor
+        stands upright at the start, so its rotation is one about z."""
+        start_poses = self.episode_start_poses(actor_key)  # x, y, z, qw, qx, qy, qz
+        return (np.degrees(2 * np.arctan2(start_poses[:, 6], start_poses[:, 3])) + 180) % 360 - 180
 
     def _sampler_keys(self) -> List[str]:
         """The data keys every SequenceSampler materializes for a sample."""

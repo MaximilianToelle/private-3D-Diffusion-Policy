@@ -400,7 +400,8 @@ class TrainDP3Workspace:
                 runner_log_train = env_runner.run(policy, dataset=dataset, prefix=f"train_epoch_{self.epoch}", episode_seed=self.epoch)
                 # Nothing is held out when num_train_episodes is unset (train on everything).
                 runner_log_val = ({} if len(val_dataset) == 0 else
-                    env_runner.run(policy, dataset=val_dataset, prefix=f"val_epoch_{self.epoch}", episode_seed=self.epoch))
+                    env_runner.run(policy, dataset=val_dataset, prefix=f"val_epoch_{self.epoch}", episode_seed=self.epoch,
+                                   eval_episodes=cfg.training.val_eval_episodes))
                 t4 = time.time()
                 if verbose:
                     print(f"rollout time: {(t4-t3)/2:.3f}")

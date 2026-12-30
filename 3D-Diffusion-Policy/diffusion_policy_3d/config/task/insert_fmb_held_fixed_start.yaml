@@ -1,0 +1,14 @@
+# insert_fmb_held with the robot always at the same start pose and the hole pose sampled instead of
+# the board pose (InsertHeldFixedStartFmbObjectFr3Env-v1): only the hole's yaw and x and the piece's
+# shift along the pads vary. Launch as insert_fmb: task.piece=hexagon_medium_h100.
+defaults:
+  - insert_fmb_held
+  - _self_
+
+name: insert_fmb_held_fixed_start
+env_id: InsertHeldFixedStartFmbObjectFr3Env-v1
+callbacks:
+  - _target_: diffusion_policy_3d.env_runner.maniskill_callbacks.InsertionPerCategoryCallback
+    actor_name: piece
+    yaw_bands_deg: ${data.hole_pose_split.yaw_bands_deg}
+    x_bands: ${data.hole_pose_split.x_bands}

@@ -23,7 +23,8 @@ data:
   # datasets/<task>/<scene representation>[/<piece>]: a directory of datasets, one per recording
   dataset_path: ${repo_root:}/datasets/${task.name}/${scene_representation.name}${task.dataset_subfolder}
   # Validation is ALWAYS every episode that is not trained on, for the validation loss and the
-  # validation rollouts alike, so the two are never measured on different episodes.
+  # validation rollouts alike, so the two are never measured on different episodes. (Only
+  # hole_pose_split of experiment/insert_fmb_held_fixed_start can leave episodes out of both.)
   #   num_train_episodes: K    -> train on K seeded-random episodes, validate on ALL others.
   #     Single-trajectory training therefore validates against the whole rest of the dataset.
   #     Asking for more episodes than the dataset holds is an error, never a silent cap.
@@ -133,6 +134,7 @@ training:
   eval_torch_compile_mode: default        # eval compile mode (shorter run; keep warmup cheap)
   rollout_every: 200
   checkpoint_every: ${training.rollout_every}  # checkpoint.topk.monitor_key requires validation rollouts during same epoch!
+  val_eval_episodes: ${env_runner.eval_episodes}  # rollouts from validation starts; eval_episodes: from training starts
   val_every: 200
   sample_every: 200
   max_train_steps: null

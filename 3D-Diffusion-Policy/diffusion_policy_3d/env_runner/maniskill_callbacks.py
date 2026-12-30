@@ -22,6 +22,7 @@ must pickle.
 misconfigured callbacks fail loudly.
 """
 
+import json
 import os
 from typing import Dict, List, Optional
 
@@ -40,6 +41,7 @@ from scipy.spatial.transform import Rotation
 from termcolor import cprint
 import wandb
 
+from diffusion_policy_3d.dataset.hole_pose_split import CATEGORIES, hole_pose_region, hole_yaw_and_x, region_category
 from diffusion_policy_3d.gym_util.video_recording_wrapper import SimpleVideoRecordingWrapper
 from diffusion_policy_3d.gym_util.multistep_wrapper import MultiStepWrapper
 from diffusion_policy_3d.env.maniskill.relative_ee_control_wrapper import RelativeEEControlWrapper
@@ -553,7 +555,8 @@ class InsertionDeviationCallback(EvalCallback):
         piece_poses = _find_wrapper(env, ActorPoseRecordingWrapper).get_actor_poses(self.actor_name)
         above_hole = self._above_hole_step(piece_poses)
         if above_hole is not None:
-            rollout.update(self._hole_errors(_pose_matrix(piece_poses[above_hole])))
+            rollout.update(self._hole_errors(_pose_matrix(piece_poses[above_hole])),
+                           above_hole_piece_pose=np.asarray(piece_poses[above_hole]).tolist())
 
         demonstration_pieces = self.demonstration['actor_poses'][self.actor_key]
         demonstration = self._hole_errors(_pose_matrix(demonstration_pieces[self._above_hole_step(demonstration_pieces)]))
@@ -564,6 +567,42 @@ class InsertionDeviationCallback(EvalCallback):
         rollouts = [rollout for rollout in records if rollout is not None]
         log_data['insertion_num_above_hole'] = sum('above_hole_lateral_offset_mm' in rollout for rollout in rollouts)
         _log_spread(log_data, rollouts, self.METRICS + [f'demonstration_{metric}' for metric in self.METRICS])
+
+
+class InsertionPerCategoryCallback(InsertionDeviationCallback):
+    """InsertionDeviationCallback that also logs, per category of the start hole pose
+    (dataset/hole_pose_split.py), the success rate as <category>_success_rate and the spread of the
+    lateral offset and yaw error as <category>_<metric>_{median,p5,p95,max}, and saves the start poses, the
+    success and the errors of every rollout to eval_results/<prefix>.json."""
+
+    def __init__(self, actor_name: str, yaw_bands_deg, x_bands):
+        super().__init__(actor_name)
+        self.yaw_bands_deg, self.x_bands = yaw_bands_deg, x_bands
+
+    def before_episode_start_after_env_reset(self, runner, *, init_state, **kwargs):
+        super().before_episode_start_after_env_reset(runner, init_state=init_state, **kwargs)
+        self.start_poses = {key: np.asarray(pose).tolist() for key, pose in init_state['actor_poses'].items()}
+
+    def at_episode_end(self, runner, *, is_success, env, **kwargs):
+        rollout = super().at_episode_end(runner, is_success=is_success, env=env, **kwargs)
+        hole_yaw_deg, hole_x = hole_yaw_and_x(self.hole, _find_env_attr(env, "piece").shape)
+        category = region_category(hole_pose_region(hole_yaw_deg, hole_x, self.yaw_bands_deg, self.x_bands))
+        return dict(rollout, category=category, hole_yaw_deg=hole_yaw_deg, hole_x=hole_x,
+                    start_poses=self.start_poses, is_success=is_success)
+
+    def at_run_end(self, runner, *, prefix, log_data, records):
+        super().at_run_end(runner, prefix=prefix, log_data=log_data, records=records)
+        for category in CATEGORIES.values():
+            rollouts = [rollout for rollout in records if rollout is not None and rollout['category'] == category]
+            if len(rollouts) > 0:
+                log_data[f'{category}_success_rate'] = np.mean([rollout['is_success'] for rollout in rollouts])
+            spread = {}
+            _log_spread(spread, rollouts, ['above_hole_lateral_offset_mm', 'above_hole_yaw_error_deg'])
+            log_data.update({f'{category}_{key}': value for key, value in spread.items()})
+        results_dir = os.path.join(runner.output_dir, "eval_results")
+        os.makedirs(results_dir, exist_ok=True)
+        with open(os.path.join(results_dir, f"{prefix}.json"), 'w') as file:
+            json.dump(records, file, default=float)
 
 
 def _log_spread(log_data, rollouts, metrics):

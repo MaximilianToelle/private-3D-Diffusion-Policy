@@ -164,9 +164,10 @@ class ManiSkillRunner(BaseRunner):
             self.envs[key] = env
         return self.envs[key]
 
-    def run(self, policy: BasePolicy, dataset=None, prefix: str = "", episode_seed: Optional[int] = None):
-        """Rolls out eval_episodes episodes, from the start states of the dataset's episodes if
-        given: those of its global train/val mask, shuffled with episode_seed (in order if None),
+    def run(self, policy: BasePolicy, dataset=None, prefix: str = "", episode_seed: Optional[int] = None,
+            eval_episodes: Optional[int] = None):
+        """Rolls out eval_episodes episodes (the runner's if None), from the start states of the
+        dataset's episodes if given: those of its global train/val mask, shuffled with episode_seed (in order if None),
         cycling when eval_episodes exceeds them. train.py passes the epoch, so each evaluation
         draws other episodes, and runs of the same experiment draw the same ones at an epoch.
         With num_workers > 1 worker processes roll them out in parallel. Every rollout starts in a
@@ -174,7 +175,7 @@ class ManiSkillRunner(BaseRunner):
         does not depend on the process it runs in or on the episodes before it, every evaluation
         draws new noise, and runs evaluated at the same epoch draw the same."""
         self.rollout_dataset = dataset   # callbacks read the episodes and their split from it
-        episodes = self._episodes(dataset, episode_seed)
+        episodes = self._episodes(dataset, episode_seed, eval_episodes)
         if self.num_workers > 1:
             results = self._run_in_workers(policy, episodes, prefix)
         else:
@@ -207,15 +208,16 @@ class ManiSkillRunner(BaseRunner):
 
         return log_data
 
-    def _episodes(self, dataset, episode_seed):
+    def _episodes(self, dataset, episode_seed, eval_episodes=None):
         """What each rollout needs, in rollout order: its index, the seed of the policy's sampling
         noise, its start state, its demonstration and the env it was recorded in (None without a
         dataset: random start states in the env of the first dataset)."""
-        noise_seeds = [index if episode_seed is None else episode_seed * self.eval_episodes + index
-                       for index in range(self.eval_episodes)]
+        eval_episodes = eval_episodes or self.eval_episodes
+        noise_seeds = [index if episode_seed is None else episode_seed * eval_episodes + index
+                       for index in range(eval_episodes)]
         if dataset is None:
             return [dict(index=index, noise_seed=noise_seeds[index], init_state=None, expert_trajectory=None,
-                         recorded_env=None) for index in range(self.eval_episodes)]
+                         recorded_env=None) for index in range(eval_episodes)]
         # NOTE: global_train_mask is set to the val_mask in the validation dataset.
         dataset_episodes = np.where(dataset.global_train_mask)[0]
         assert len(dataset_episodes) > 0, (
@@ -225,7 +227,7 @@ class ManiSkillRunner(BaseRunner):
         if episode_seed is not None:
             dataset_episodes = np.random.default_rng(episode_seed).permutation(dataset_episodes)
         episodes = []
-        for index in range(self.eval_episodes):
+        for index in range(eval_episodes):
             dataset_episode = dataset_episodes[index % len(dataset_episodes)]
             # get_episode_init_data handles multi-buffer routing internally.
             init_state, expert_trajectory = dataset.get_episode_init_data(dataset_episode)

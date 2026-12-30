@@ -1,0 +1,31 @@
+# @package _global_
+# insert_fmb_fused_pcd with the held piece and a fixed robot start, validated on 20 random episodes
+# in each of the six categories of hole poses of dataset/hole_pose_split.py. Trains on all 400 other
+# episodes:
+#   python train.py --config-name=experiment/insert_fmb_held_fixed_start task.piece=hexagon_medium_h100 scene_representation=fused_pcd_static_roi_square_hole training.lr_scheduler=cosine
+# or, to measure the generalization to hole poses outside the training bands, on the 80 of them
+# inside the bands, with the same number of gradient steps and evaluations:
+#   ... data.hole_pose_split.train_inside_bands=true training.num_epochs=1000 training.rollout_every=50 training.val_every=50 training.sample_every=50
+defaults:
+  - insert_fmb_fused_pcd
+  - override /task: insert_fmb_held_fixed_start
+  - _self_
+
+name: insert_fmb_held_fixed_start
+
+data:
+  num_train_episodes: null
+  hole_pose_split:
+    # The hole's yaw spans 5-55 deg and its x 485-565 mm. The hexagon still goes in with up to
+    # about 8 deg of yaw error but only 2 mm of offset, so outside the bands success shows
+    # generalization in x, and in yaw only together with the yaw error.
+    yaw_bands_deg: [[15, 25], [35, 45]]
+    x_bands: [[0.495, 0.515], [0.535, 0.555]]
+    validation_per_category: 20
+    train_inside_bands: false
+
+env_runner:
+  eval_episodes: 50         # from training starts
+
+training:
+  val_eval_episodes: 120    # every validation episode
